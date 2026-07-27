@@ -217,6 +217,15 @@ class RAGPipeline:
             )
             stage.meta.update(messages=len(messages))
 
+        # Extractive mode: skip generation entirely rather than calling a
+        # provider that exists only to report failure.
+        if self.llm.name == "extractive":
+            with trace.stage("extractive_answer"):
+                answer_text = self.extractive.answer(question, compressed, resolved_mode.key)
+            trace.set(extractive_mode=True)
+            return self._finalize(answer_text, question, resolved_mode.key,
+                                  compressed, info, trace)
+
         with trace.stage("generation", provider=self.llm.name, model=self.llm.model) as stage:
             result = self.llm.generate(
                 [Message(role=m["role"], content=m["content"]) for m in messages],  # type: ignore[arg-type]

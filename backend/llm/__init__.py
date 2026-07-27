@@ -11,6 +11,7 @@ from backend.llm.base import (
     messages_to_prompt,
 )
 from backend.llm.providers import (
+    ExtractiveProvider,
     HFEndpointProvider,
     OllamaProvider,
     TransformersProvider,
@@ -20,6 +21,7 @@ from backend.utils.observability import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "ExtractiveProvider",
     "GenerationResult",
     "HFEndpointProvider",
     "LLMError",
@@ -35,6 +37,7 @@ _PROVIDERS = {
     "ollama": OllamaProvider,
     "transformers": TransformersProvider,
     "hf_endpoint": HFEndpointProvider,
+    "extractive": ExtractiveProvider,
 }
 
 # Auto-detection order: a real local chat model beats a small seq2seq model,

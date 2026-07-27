@@ -1,10 +1,12 @@
 # Concept Tutor — runtime dependencies.
 #
-# Everything here is free and open source. There are no paid APIs, no OpenAI,
-# no Anthropic, no Pinecone. The system runs entirely locally.
+# Everything here is free and open source. No paid APIs, no OpenAI, no
+# Anthropic, no Pinecone. The system runs entirely locally.
 #
-# Optional accelerators are listed in requirements-optional.txt; the app
-# detects them at runtime and degrades gracefully when they are absent.
+# CPU-only PyTorch: the default torch wheel bundles ~2 GB of CUDA libraries,
+# which overruns the disk and memory budget of every free container host.
+# This index serves the CPU build instead (~200 MB).
+--extra-index-url https://download.pytorch.org/whl/cpu
 
 # --- core ---
 streamlit>=1.30
@@ -12,10 +14,10 @@ fastapi>=0.110
 uvicorn>=0.27
 pydantic>=2.5
 
-# --- models / ML ---
+# --- models ---
 torch>=2.1
-transformers>=4.38
 sentence-transformers>=2.5
+transformers>=4.38
 numpy>=1.24,<3
 
 # --- chunking ---

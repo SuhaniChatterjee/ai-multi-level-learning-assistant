@@ -83,9 +83,12 @@ def bootstrap():
     from backend.pipelines.app import Application
 
     overrides: dict = {}
-    # Managed hosts (HF Spaces, Streamlit Cloud) give a writable working
-    # directory only, and have network access — so we can use the stronger
-    # BGE embeddings and a real cross-encoder reranker there.
+    # Managed free hosts (Streamlit Community Cloud, HF Spaces) give a writable
+    # working directory and roughly 1 GB of RAM. A local LLM does not fit in
+    # that budget, so the cloud profile runs in extractive mode: no generator is
+    # loaded, and answers are composed from retrieved source sentences. That
+    # keeps the memory footprint to the two small encoders (~250 MB total) while
+    # still exercising the whole retrieval stack, which is the interesting part.
     if os.environ.get("SPACE_ID") or os.environ.get("CONCEPT_TUTOR_CLOUD"):
         overrides = {
             "paths": {
@@ -95,9 +98,10 @@ def bootstrap():
             },
             "embedding": {"model_name": "BAAI/bge-small-en-v1.5"},
             "reranker": {"model_name": "cross-encoder/ms-marco-MiniLM-L-6-v2"},
+            "llm": {"provider": "extractive"},
             # Public demo: keep uploads modest so one visitor cannot exhaust
             # the container's memory or disk.
-            "ingestion": {"max_file_size_mb": 15.0},
+            "ingestion": {"max_file_size_mb": 10.0},
         }
     application = Application(load_config(overrides=overrides or None))
     # Give a fresh deployment something to demonstrate immediately.
@@ -337,11 +341,17 @@ if prompt := st.chat_input("Ask about a concept in your documents…"):
                 "This answer may not be fully supported by the retrieved sources. "
                 "Check the citations below."
             )
-        fallback = result.trace.get("stats", {}).get("extractive_fallback")
-        if fallback:
+        stats = result.trace.get("stats", {})
+        if stats.get("extractive_mode"):
             st.caption(
-                f"The local model's output was rejected ({fallback}); this answer was "
-                "composed directly from the source sentences instead."
+                "Extractive mode — this answer is composed from sentences taken "
+                "verbatim from your documents, so it cannot hallucinate. Run with "
+                "Ollama locally for paraphrased answers."
+            )
+        elif stats.get("extractive_fallback"):
+            st.caption(
+                f"The local model's output was rejected ({stats['extractive_fallback']}); "
+                "this answer was composed directly from the source sentences instead."
             )
 
         chips = citation_chips(result.citations)

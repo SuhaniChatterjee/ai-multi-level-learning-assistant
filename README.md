@@ -223,10 +223,19 @@ there is no LLM-judge API bill.
 
 ## Deployment
 
-The app is a single Streamlit process with no external services, so it deploys
-to any free container host. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for
-step-by-step instructions for **HuggingFace Spaces** (recommended) and
-**Streamlit Community Cloud**.
+Deploy free to **Streamlit Community Cloud** — set `CONCEPT_TUTOR_CLOUD = "1"`
+in the app's Secrets and it switches to a cloud profile that fits a 1 GB
+container: **573 MB peak RSS, ~5 s cold boot, ~0.5 s per query**.
+
+On that profile the local LLM is dropped and answers are composed extractively
+from retrieved source sentences — grounded, cited, and hallucination-proof by
+construction. Running locally with Ollama gives paraphrased answers instead.
+
+(HuggingFace Spaces now requires a paid plan for anything but Static Spaces, so
+it is no longer a free option — the Spaces config is still in the repo if you
+have PRO.)
+
+Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ---
 

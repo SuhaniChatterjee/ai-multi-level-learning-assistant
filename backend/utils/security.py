@@ -174,20 +174,25 @@ _JS_URI_RE = re.compile(r"(href|src)\s*=\s*([\"']?)\s*javascript:[^\"'>\s]*", re
 def sanitize_html(html: str) -> str:
     """Remove executable content from HTML.
 
-    Uses ``bleach`` when available (it is, in this environment) and falls back
-    to conservative regex stripping otherwise. The fallback is not a general
-    XSS defence — but we only ever *extract text* from this HTML, never render
-    it, so removing scripts and handlers is sufficient here.
+    Script and style *elements are removed together with their contents* before
+    anything else runs. This matters even though we never render the HTML:
+    ``bleach``'s ``strip=True`` drops the ``<script>`` tag but keeps its body,
+    which would inject JavaScript source into the indexed document text as
+    garbage. Removing the whole element first avoids polluting the corpus.
+
+    After that, ``bleach`` enforces the tag/attribute allow-list when available,
+    with regex stripping of event handlers and ``javascript:`` URIs as fallback.
     """
+    cleaned = _SCRIPT_RE.sub(" ", html)
+
     try:
         import bleach  # type: ignore
 
         return bleach.clean(
-            html, tags=_ALLOWED_TAGS, attributes=_ALLOWED_ATTRS, strip=True
+            cleaned, tags=_ALLOWED_TAGS, attributes=_ALLOWED_ATTRS, strip=True
         )
     except Exception as exc:  # noqa: BLE001 - bleach API varies across versions
         logger.debug("bleach unavailable/failed (%s); using regex fallback", exc)
-        cleaned = _SCRIPT_RE.sub(" ", html)
         cleaned = _ON_ATTR_RE.sub("", cleaned)
         return _JS_URI_RE.sub(r"\1=\2#", cleaned)
 

@@ -212,6 +212,43 @@ class TransformersProvider:
 
 
 # --------------------------------------------------------------------------- #
+# Extractive (no model)
+# --------------------------------------------------------------------------- #
+class ExtractiveProvider:
+    """A provider that deliberately generates nothing.
+
+    Selecting this makes the pipeline answer purely extractively, composing the
+    response from the retrieved source sentences. Two reasons to want that:
+
+    * **Memory.** No LLM is loaded, saving roughly a gigabyte, which is what
+      allows the whole system to run inside a free 1 GB container.
+    * **Guaranteed grounding.** Every sentence is verbatim from a source, so
+      hallucination is structurally impossible.
+
+    It reports ``error`` on every call, which is the signal the pipeline already
+    uses to route to :class:`~backend.pipelines.extractive.ExtractiveAnswerer`.
+    """
+
+    name = "extractive"
+
+    def __init__(self, config: LLMConfig | None = None) -> None:
+        self.config = config or LLMConfig()
+        self.model = "none (extractive)"
+
+    def is_available(self) -> bool:
+        return True
+
+    def generate(self, messages: Sequence[Message], **overrides: Any) -> GenerationResult:
+        return GenerationResult(
+            text="", provider=self.name, model=self.model,
+            error="extractive mode: generation intentionally disabled",
+        )
+
+    def stream(self, messages: Sequence[Message], **overrides: Any) -> Iterator[str]:
+        return iter(())
+
+
+# --------------------------------------------------------------------------- #
 # Ollama
 # --------------------------------------------------------------------------- #
 class OllamaProvider:

@@ -199,7 +199,13 @@ class LLMConfig:
     """Language model provider and decoding parameters."""
 
     # "auto" probes: ollama daemon -> local transformers -> hf endpoint.
-    provider: Literal["auto", "transformers", "ollama", "hf_endpoint"] = "auto"
+    # "extractive" skips generation entirely and answers from source sentences.
+    # That needs no LLM in memory (~1 GB saved), which is what makes the system
+    # fit a free 1 GB container. Answers stay grounded and cited, just not
+    # paraphrased.
+    provider: Literal[
+        "auto", "transformers", "ollama", "hf_endpoint", "extractive"
+    ] = "auto"
     # Local transformers model (cached offline in this environment).
     model_name: str = "google/flan-t5-base"
     # Ollama model used when the daemon is reachable.

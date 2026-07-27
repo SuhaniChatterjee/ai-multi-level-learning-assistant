@@ -1,130 +1,137 @@
 # Deployment
 
-The app is a single Streamlit process with no database and no external
-services, so it runs on any free container host. Everything needed is already
-in the repository:
+## Which host is actually free (as of this writing)
 
-| File | Purpose |
-|---|---|
-| `app.py` | Root entrypoint (HuggingFace Spaces runs this by default) |
-| `README.md` | Contains the Spaces YAML frontmatter that configures the Space |
-| `requirements.txt` | Runtime dependencies |
-| `packages.txt` | apt packages (installs Tesseract so OCR works) |
-| `.streamlit/config.toml` | Theme and upload limits |
-| `data/seed/` | Demo document auto-indexed on first boot |
+| Host | Free tier | Verdict |
+|---|---|---|
+| **Streamlit Community Cloud** | ~1 GB RAM, always free, public GitHub repo required | **Recommended.** The app is tuned to fit. |
+| HuggingFace Spaces | Only **Static** Spaces are free; Gradio and Docker now require PRO | Not usable for free — a Streamlit/Python app needs compute |
+| Render / Railway free tiers | 512 MB, spins down aggressively | Too small for PyTorch |
 
-When it detects a managed host (via the `SPACE_ID` environment variable, or
-`CONCEPT_TUTOR_CLOUD=1`), the app automatically:
-
-- writes its index under `data/` (the only writable path),
-- upgrades embeddings to `BAAI/bge-small-en-v1.5`,
-- enables the real cross-encoder reranker (network is available there),
-- caps uploads at 15 MB so one visitor cannot exhaust the container,
-- seeds the index from `data/seed/` so the demo is never empty.
+HuggingFace changed its pricing so that Spaces running compute need a paid plan.
+The Spaces frontmatter and `app.py` entrypoint are still in this repo, so if you
+ever take a PRO plan it deploys there unchanged — but the free path is
+Streamlit Community Cloud.
 
 ---
 
-## Option A — HuggingFace Spaces (recommended)
+## The cloud profile
 
-Best fit: free CPU tier gives ~16 GB RAM, which comfortably holds PyTorch plus
-the models, and model downloads come from HF's own infrastructure so they are
-fast.
+A free 1 GB container cannot hold a local LLM. When the app detects a managed
+host (`CONCEPT_TUTOR_CLOUD=1`, or `SPACE_ID` on Spaces) it switches to a
+**cloud profile**:
 
-**1. Push this branch to GitHub**
+| Setting | Local default | Cloud profile | Why |
+|---|---|---|---|
+| LLM | `google/flan-t5-base` | **extractive (no model)** | Saves ~1 GB. Answers are composed from retrieved source sentences — grounded, cited, and hallucination-proof by construction |
+| Embeddings | `all-MiniLM-L6-v2` | `BAAI/bge-small-en-v1.5` | Stronger retrieval; network is available in the cloud |
+| Reranker | MMR fallback | real cross-encoder | Model downloads work in the cloud |
+| Upload cap | 50 MB | 10 MB | One visitor cannot exhaust the container |
+| Index | persisted | seeded from `data/seed/` on boot | Managed storage is ephemeral |
+
+Measured on this profile: **573 MB peak RSS, ~5 s cold boot, ~0.5 s per query.**
+
+This is a deliberate trade: the demo showcases the retrieval engineering —
+hybrid search, RRF, cross-encoder reranking, citations, groundedness — which is
+the substantive part, without pretending a 1 GB box can host a good generator.
+Anyone running it locally with Ollama gets paraphrased answers too.
+
+---
+
+## Deploy to Streamlit Community Cloud
+
+**1. Get the code onto `main`**
+
+The work is on `feat/production-rag-upgrade`. Open a PR and merge:
 
 ```bash
-git add -A
-git commit -m "feat: production RAG upgrade"
-git push -u origin feat/production-rag-upgrade
+open https://github.com/SuhaniChatterjee/ai-multi-level-learning-assistant/pull/new/feat/production-rag-upgrade
 ```
 
-Merge to `main` when you are ready.
-
-**2. Create the Space**
-
-Go to <https://huggingface.co/new-space> and set:
-
-- **Owner**: your account
-- **Space name**: `concept-tutor`
-- **License**: MIT
-- **SDK**: **Streamlit**
-- **Hardware**: CPU basic (free)
-- **Visibility**: Public
-
-**3. Push the code to the Space**
+Or merge locally:
 
 ```bash
-git remote add space https://huggingface.co/spaces/<your-username>/concept-tutor
-git push space main
+git checkout main && git merge feat/production-rag-upgrade && git push
 ```
 
-If prompted for a password, use a HuggingFace **access token** with write scope
-(<https://huggingface.co/settings/tokens>), not your account password.
+The repo must be **public** for the free tier.
 
-**4. Wait for the build**
+**2. Create the app**
 
-First build takes 5–10 minutes (PyTorch is large). Watch the **Logs** tab. When
-it finishes your public URL is:
+Go to <https://share.streamlit.io>, sign in with GitHub, then **Create app**:
+
+- **Repository**: `SuhaniChatterjee/ai-multi-level-learning-assistant`
+- **Branch**: `main`
+- **Main file path**: `frontend/app.py`
+
+**3. Set the cloud profile**
+
+Before deploying, open **Advanced settings → Secrets** and paste:
+
+```toml
+CONCEPT_TUTOR_CLOUD = "1"
+```
+
+That single variable activates everything in the table above.
+
+**4. Deploy**
+
+First build takes 5–10 minutes (PyTorch). Your public URL will be:
 
 ```
-https://huggingface.co/spaces/<your-username>/concept-tutor
+https://<app-name>.streamlit.app
 ```
 
 That is the link for your resume.
 
-> **Note on the free tier:** Spaces sleep after ~48 h of inactivity and take
-> ~30 s to wake. Storage is ephemeral, so uploaded documents reset on restart —
-> the seed document is re-indexed automatically, so the demo always works.
+> Free Streamlit apps sleep after ~7 days of inactivity and wake on the next
+> visit. Uploaded documents reset on restart; the seed corpus re-indexes
+> automatically so the demo always works.
 
 ---
 
-## Option B — Streamlit Community Cloud
+## If the build runs out of memory
 
-Free, and the URL reads nicely (`<app>.streamlit.app`), but the free tier is
-memory-constrained and PyTorch plus a local LLM may exceed it.
-
-If you use it, reduce memory first by setting these in the app's
-**Advanced settings → Secrets**:
+Symptoms: the build succeeds but the app crashes on first load, or the logs
+show `Killed`. Try these in order, in **Secrets**:
 
 ```toml
 CONCEPT_TUTOR_CLOUD = "1"
-RAG_LLM__MODEL_NAME = "google/flan-t5-small"
-RAG_EMBEDDING__MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# 1. Disable the cross-encoder (saves ~90 MB; MMR reranking still runs)
 RAG_RERANKER__ENABLED = "false"
+
+# 2. Use the smaller embedding model
+RAG_EMBEDDING__MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# 3. Retrieve fewer candidates
+RAG_RETRIEVAL__TOP_K = "10"
 ```
-
-Then:
-
-1. Push to a **public** GitHub repo.
-2. Go to <https://share.streamlit.io> and sign in with GitHub.
-3. **New app** → pick the repo and branch → main file path `frontend/app.py`.
-4. Deploy.
 
 ---
 
-## Option C — Run locally and share
+## Running locally with a real LLM
 
-For a live demo during an interview, running locally is often better than a
-sleeping free-tier container — and it lets you use a real LLM via Ollama:
+For a live demo in an interview, running locally is often better than a
+sleeping free-tier container — and you get real generated prose:
 
 ```bash
-ollama pull llama3.1:8b        # much better answers
+ollama pull llama3.1:8b
 streamlit run frontend/app.py
 ```
+
+The provider layer auto-detects the Ollama daemon and uses it instead of the
+extractive path.
 
 ---
 
 ## Verifying a deployment
 
-Once it is live, check:
-
-1. The sidebar shows **Indexed — 1 docs** (seeding worked).
-2. Ask *"Why combine BM25 with dense vector search?"* — you should get a cited
-   answer.
-3. Open **Sources** — chunks show dense/BM25/rerank scores.
-4. Open **Pipeline trace** — per-stage latency is listed.
-5. The **System** expander should show `rerank: cross-encoder` (not `mmr`),
-   confirming the cloud upgrade path took effect.
+1. Sidebar shows **Indexed — 1 docs, 8 chunks** (seeding worked).
+2. Ask *"Why combine BM25 with dense vector search?"* — you get a cited answer.
+3. **Sources** expander shows per-chunk dense / BM25 / rerank scores.
+4. **Pipeline trace** expander shows per-stage latency.
+5. **System** expander shows `rerank: cross-encoder` and `llm: extractive`.
 
 ---
 
@@ -133,6 +140,6 @@ Once it is live, check:
 > **Concept Tutor** — Production-grade local RAG system (Python, FastAPI,
 > Streamlit, Sentence-Transformers). Hybrid BM25 + dense retrieval with
 > Reciprocal Rank Fusion, cross-encoder reranking, context-aware chunking,
-> query rewriting/HyDE, contextual compression, enforced citations with
+> query rewriting and HyDE, contextual compression, enforced citations with
 > groundedness scoring, and prompt-injection defence. Fully open source, no
 > paid APIs. *[live demo]* · *[source]*

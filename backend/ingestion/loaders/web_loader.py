@@ -7,6 +7,7 @@ stripped) and URL fetching is guarded against SSRF by
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from backend.ingestion.base import Block, LoaderError, LoadResult, checksum
@@ -22,8 +23,26 @@ _BLOCK_TAGS = {"p", "li", "blockquote", "pre", "figcaption", "td", "th", "dd", "
 _SKIP_TAGS = {"script", "style", "nav", "footer", "header", "aside", "form", "noscript"}
 
 
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def _extract_title(html: str) -> str | None:
+    """Read <title> from the raw markup.
+
+    Sanitisation strips <head> and <title> (they are not in the allow-list), so
+    the title must be captured *before* cleaning or it is lost. Only the text is
+    kept, and it is escaped downstream, so this cannot reintroduce markup.
+    """
+    match = _TITLE_RE.search(html)
+    if not match:
+        return None
+    title = clean_text(re.sub(r"<[^>]+>", " ", match.group(1)))
+    return title or None
+
+
 def parse_html(html: str) -> tuple[list[Block], str | None]:
     """Convert HTML into heading-aware blocks. Returns ``(blocks, title)``."""
+    title = _extract_title(html)
     cleaned = sanitize_html(html)
     try:
         from bs4 import BeautifulSoup
@@ -36,7 +55,8 @@ def parse_html(html: str) -> tuple[list[Block], str | None]:
     except Exception:  # noqa: BLE001
         soup = BeautifulSoup(cleaned, "html.parser")
 
-    title = soup.title.get_text(strip=True) if soup.title else None
+    if title is None and soup.title:
+        title = soup.title.get_text(strip=True) or None
 
     for tag in soup(list(_SKIP_TAGS)):
         tag.decompose()

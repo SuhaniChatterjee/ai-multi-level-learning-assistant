@@ -1,9 +1,32 @@
-streamlit
-pypdf
-langchain
-langchain-community
-langchain-huggingface
-langchain-text-splitters
-faiss-cpu
-sentence-transformers
-google-generativeai
+# Concept Tutor — runtime dependencies.
+#
+# Everything here is free and open source. There are no paid APIs, no OpenAI,
+# no Anthropic, no Pinecone. The system runs entirely locally.
+#
+# Optional accelerators are listed in requirements-optional.txt; the app
+# detects them at runtime and degrades gracefully when they are absent.
+
+# --- core ---
+streamlit>=1.30
+fastapi>=0.110
+uvicorn>=0.27
+pydantic>=2.5
+
+# --- models / ML ---
+torch>=2.1
+transformers>=4.38
+sentence-transformers>=2.5
+numpy>=1.24,<3
+
+# --- chunking ---
+langchain-text-splitters>=0.0.1
+
+# --- document loading ---
+pypdf>=4.0
+beautifulsoup4>=4.12
+lxml>=4.9
+bleach>=6.0
+requests>=2.31
+
+# --- utilities ---
+python-dotenv>=1.0

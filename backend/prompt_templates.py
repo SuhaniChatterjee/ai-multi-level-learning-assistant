@@ -1,25 +1,33 @@
-def get_prompt_template(level: str) -> str:
-    """
-    Returns prompt instructions based on difficulty level.
-    """
+"""Backwards-compatibility shim for the original prompt module.
 
-    if level == "ELI5":
-        return (
-            "Explain the concept in very simple terms, "
-            "using analogies and easy language as if teaching a 5-year-old."
-        )
+The implementation now lives in :mod:`backend.prompts.templates`, which keeps
+the original ELI5 / College / Interview modes and adds School, Research, Teacher
+and Coding Mentor, plus citation enforcement and prompt-injection defence.
 
-    elif level == "College":
-        return (
-            "Explain the concept in a clear and structured manner "
-            "using appropriate technical terminology for a college student."
-        )
+Existing code doing ``from backend.prompt_templates import get_prompt_template``
+continues to work unchanged.
+"""
 
-    elif level == "Interview":
-        return (
-            "Explain the concept concisely with key technical points, "
-            "definitions, and examples suitable for a technical interview."
-        )
+from backend.prompts.templates import (  # noqa: F401
+    DEFAULT_MODE,
+    LEGACY_MODES,
+    MODES,
+    REFUSAL,
+    build_messages,
+    format_context,
+    get_mode,
+    get_prompt_template,
+    list_modes,
+)
 
-    else:
-        return "Explain the concept clearly."
+__all__ = [
+    "DEFAULT_MODE",
+    "LEGACY_MODES",
+    "MODES",
+    "REFUSAL",
+    "build_messages",
+    "format_context",
+    "get_mode",
+    "get_prompt_template",
+    "list_modes",
+]

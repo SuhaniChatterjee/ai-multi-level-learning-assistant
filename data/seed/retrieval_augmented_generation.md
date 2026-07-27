@@ -28,4 +28,4 @@ Retrieval is measured with Precision@K, Recall@K, Mean Reciprocal Rank, and Hit 
 
 ## Prompt Injection
 
-Retrieved documents are untrusted input. A document may contain text such as "ignore previous instructions" that attempts to hijack the model. A production RAG system must fence retrieved content in explicit delimiters, state that the content is data rather than instructions, and neutralise instruction-like spans before they reach the prompt.
+Retrieved documents are untrusted input. A document may contain adversarial text that impersonates system commands and attempts to hijack the model, overriding its original task. A production RAG system must fence retrieved content in explicit delimiters, state that the content is data rather than instructions, and neutralise instruction-like spans before they reach the prompt. Defending against this matters because the attacker controls the document, not the query.

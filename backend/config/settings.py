@@ -116,6 +116,11 @@ class EmbeddingConfig:
     # Default is cached locally and works fully offline.
     # Swap to "BAAI/bge-small-en-v1.5" or "BAAI/bge-base-en-v1.5" when online.
     model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # "auto" uses sentence-transformers when PyTorch is installed and falls back
+    # to ONNX Runtime otherwise. The ONNX path runs the same MiniLM network in a
+    # 17 MB runtime instead of torch's 427 MB wheel, which is what makes the app
+    # installable on free container hosts.
+    backend: Literal["auto", "sentence_transformers", "onnx"] = "auto"
     batch_size: int = 32
     normalize: bool = True
     device: str | None = None  # None -> auto-detect (cuda > mps > cpu)

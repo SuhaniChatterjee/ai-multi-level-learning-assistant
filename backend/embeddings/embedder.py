@@ -232,5 +232,38 @@ def _slug(name: str) -> str:
 
 def build_embedder(config: EmbeddingConfig | None = None,
                    cache_dir: Path | None = None) -> Embedder:
-    """Factory used by the pipeline and ingestion service."""
-    return SentenceTransformerEmbedder(config=config, cache_dir=cache_dir)
+    """Build the configured embedding backend.
+
+    ``backend="auto"`` prefers sentence-transformers when PyTorch is installed
+    and falls back to ONNX Runtime otherwise. That fallback is what allows the
+    app to deploy to hosts where torch's 427 MB wheel cannot be installed —
+    the ONNX path runs the same MiniLM network in ~17 MB of runtime.
+    """
+    config = config or EmbeddingConfig()
+    backend = getattr(config, "backend", "auto")
+
+    if backend == "onnx":
+        from backend.embeddings.onnx_embedder import OnnxEmbedder
+
+        return OnnxEmbedder(config=config, cache_dir=cache_dir)
+
+    if backend == "sentence_transformers":
+        return SentenceTransformerEmbedder(config=config, cache_dir=cache_dir)
+
+    # auto
+    try:
+        import torch  # noqa: F401
+        import sentence_transformers  # noqa: F401
+
+        return SentenceTransformerEmbedder(config=config, cache_dir=cache_dir)
+    except ImportError:
+        from backend.embeddings.onnx_embedder import OnnxEmbedder, onnx_available
+
+        if onnx_available():
+            logger.info("PyTorch unavailable; using the ONNX embedding backend.")
+            return OnnxEmbedder(config=config, cache_dir=cache_dir)
+        raise RuntimeError(
+            "No embedding backend available. Install either "
+            "'sentence-transformers' (requires torch) or "
+            "'onnxruntime tokenizers huggingface_hub'."
+        ) from None

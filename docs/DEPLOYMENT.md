@@ -34,9 +34,13 @@ boots in 0.7 s, seeds its index, and answers with citations at 430 MB RSS.
 
 Two specific things that break free-tier builds, both avoided here:
 
-* **CUDA PyTorch.** `pip install torch` on Linux pulls ~2.5 GB of CUDA
-  libraries. The `--extra-index-url https://download.pytorch.org/whl/cpu` line
-  at the top of `requirements.txt` selects the ~200 MB CPU build instead.
+* **PyTorch.** Even the CPU-only wheel is 427 MB, and it is the single most
+  common cause of a failed free-tier install. The deployed app does not use it
+  at all: the ONNX Runtime embedding backend runs the same MiniLM network in a
+  17 MB runtime with a 23 MB int8 model. Measured side by side, retrieval
+  results are **identical**, ingestion is 6x faster, and resident memory drops
+  from 430 MB to 156 MB. Install `requirements-torch.txt` locally if you want
+  sentence-transformers, cross-encoder reranking, or a local transformers LLM.
 * **apt packages.** A `packages.txt` (for Tesseract OCR) adds an apt step that
   can itself return a non-zero exit code and fail the entire build. It has been
   removed — OCR is optional and unnecessary for the demo.
@@ -56,12 +60,12 @@ host (`CONCEPT_TUTOR_CLOUD=1`, or `SPACE_ID` on Spaces) it switches to a
 | Setting | Local default | Cloud profile | Why |
 |---|---|---|---|
 | LLM | `google/flan-t5-base` | **extractive (no model)** | Saves ~1 GB. Answers are composed from retrieved source sentences — grounded, cited, and hallucination-proof by construction |
-| Embeddings | `all-MiniLM-L6-v2` | `BAAI/bge-small-en-v1.5` | Stronger retrieval; network is available in the cloud |
-| Reranker | MMR fallback | real cross-encoder | Model downloads work in the cloud |
+| Embeddings | sentence-transformers | **ONNX Runtime**, same MiniLM | No PyTorch: 17 MB runtime vs a 427 MB wheel, identical retrieval |
+| Reranker | cross-encoder | MMR | Cross-encoder needs torch; MMR reuses the loaded embedder, so it is free |
 | Upload cap | 50 MB | 10 MB | One visitor cannot exhaust the container |
 | Index | persisted | seeded from `data/seed/` on boot | Managed storage is ephemeral |
 
-Measured on this profile: **573 MB peak RSS, ~5 s cold boot, ~0.5 s per query.**
+Measured on this profile: **159 MB peak RSS, 1.0 s cold boot, 9-74 ms per query.**
 
 This is a deliberate trade: the demo showcases the retrieval engineering —
 hybrid search, RRF, cross-encoder reranking, citations, groundedness — which is

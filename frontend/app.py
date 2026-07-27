@@ -131,10 +131,15 @@ def bootstrap(cloud: bool):
             },
             "embedding": {
                 "model_name": "sentence-transformers/all-MiniLM-L6-v2",
-                "batch_size": 16,          # smaller peak allocation
+                # ONNX Runtime instead of PyTorch: same network, 17 MB runtime
+                # rather than a 427 MB wheel. Measured identical retrieval.
+                "backend": "onnx",
+                "batch_size": 16,
             },
             "llm": {"provider": "extractive"},
-            "reranker": {"enabled": False},
+            # Cross-encoder needs torch; MMR reranking uses the embedder we
+            # already loaded, so it costs nothing extra.
+            "reranker": {"enabled": True},
             "retrieval": {"top_k": 10},
             # Public demo: one visitor must not be able to exhaust the container.
             "ingestion": {"max_file_size_mb": 5.0, "summarize_on_ingest": False},

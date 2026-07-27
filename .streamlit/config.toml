@@ -1,19 +1,17 @@
+# Palette matches frontend/theme.py (ported from the Stitch "Aether" design).
+# Streamlit's own chrome is themed here; everything else is CSS in theme.py.
 [theme]
-base = "light"
-primaryColor = "#3B82F6"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F9"
-textColor = "#0F172A"
+base = "dark"
+primaryColor = "#4cd7f6"
+backgroundColor = "#0d1321"
+secondaryBackgroundColor = "#1a1f2e"
+textColor = "#dde2f6"
 font = "sans serif"
 
 [server]
 headless = true
-# Keep XSRF protection on. Setting enableCORS=false alongside it is
-# contradictory and Streamlit overrides it back to true with a warning.
+# Keep XSRF protection on; enableCORS=false contradicts it and gets overridden.
 enableXsrfProtection = true
-# Must not exceed ingestion.max_file_size_mb, or the uploader advertises a
-# limit the application layer then rejects. The cloud profile lowers the
-# application limit to 5 MB and the UI reflects that at runtime.
 maxUploadSize = 50
 
 [browser]

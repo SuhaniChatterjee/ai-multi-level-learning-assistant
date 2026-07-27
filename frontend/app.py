@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend.config.settings import load_config  # noqa: E402
 from backend.prompts.templates import list_modes  # noqa: E402
 from backend.utils.security import ValidationError  # noqa: E402
+from frontend.theme import confidence_pill, stylesheet  # noqa: E402
 
 st.set_page_config(
     page_title="Concept Tutor",
@@ -32,46 +33,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-st.markdown(
-    """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-
-.hero-title {
-    font-size: 2.4rem; font-weight: 800; letter-spacing: -0.03em;
-    background: linear-gradient(135deg, #1D4ED8 0%, #7C3AED 100%);
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    margin-bottom: 0.1rem;
-}
-.hero-sub { color: #64748B; font-size: 0.98rem; margin-bottom: 1.2rem; }
-
-.badge {
-    display: inline-block; padding: 2px 9px; border-radius: 999px;
-    font-size: 0.72rem; font-weight: 600; margin-right: 5px; margin-bottom: 3px;
-}
-.badge-ok    { background: #DCFCE7; color: #166534; }
-.badge-warn  { background: #FEF3C7; color: #92400E; }
-.badge-info  { background: #DBEAFE; color: #1E40AF; }
-.badge-muted { background: #F1F5F9; color: #475569; }
-
-.chunk-card {
-    border: 1px solid rgba(148,163,184,0.35); border-left: 3px solid #3B82F6;
-    border-radius: 8px; padding: 0.7rem 0.9rem; margin-bottom: 0.6rem;
-    background: rgba(248,250,252,0.6);
-}
-.chunk-meta { font-size: 0.75rem; color: #64748B; margin-bottom: 0.35rem; }
-.chunk-text { font-size: 0.86rem; line-height: 1.5; }
-
-.cite-chip {
-    display: inline-block; background: #EEF2FF; color: #3730A3;
-    border: 1px solid #C7D2FE; border-radius: 6px;
-    padding: 1px 7px; font-size: 0.75rem; font-weight: 600; margin-right: 4px;
-}
-</style>
-""",
-    unsafe_allow_html=True,
-)
+st.markdown(stylesheet(), unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -176,39 +138,73 @@ def escape_html(text: str) -> str:
 
 
 def render_sources(contexts, citations) -> None:
-    """Show retrieved chunks with per-retriever scores and provenance."""
+    """Retrieved chunks as scored document cards.
+
+    Mirrors the design's document cards: a source identifier, the relevance
+    score as a pill, an excerpt, and a bar showing relative confidence.
+    """
     if not contexts:
         return
     cited_ids = {c.chunk_id for c in citations if c.marker}
-    with st.expander(f"Sources — {len(contexts)} chunks retrieved"):
+    with st.expander(f"Retrieved context — {len(contexts)} chunks"):
         for index, scored in enumerate(contexts, start=1):
             chunk = scored.chunk
-            location = " · ".join(
+            source_id = (chunk.filename or chunk.document_id).rsplit(".", 1)[0]
+            locator = " · ".join(
                 bit for bit in (
-                    chunk.filename,
-                    f"page {chunk.page}" if chunk.page is not None else "",
+                    f"p.{chunk.page}" if chunk.page is not None else "",
                     chunk.section or "",
                 ) if bit
             )
-            scores = [f"confidence {scored.confidence:.2f}"]
+            detail = []
             if scored.dense_score is not None:
-                scores.append(f"dense {scored.dense_score:.3f}")
+                detail.append(f"dense {scored.dense_score:.3f}")
             if scored.sparse_score is not None:
-                scores.append(f"bm25 {scored.sparse_score:.2f}")
+                detail.append(f"bm25 {scored.sparse_score:.2f}")
             if scored.rerank_score is not None:
-                scores.append(f"rerank {scored.rerank_score:.2f}")
+                detail.append(f"rerank {scored.rerank_score:.2f}")
             if scored.retriever:
-                scores.append(scored.retriever)
-            used = "✓ cited" if chunk.chunk_id in cited_ids else ""
+                detail.append(scored.retriever)
 
             st.markdown(
-                f"<div class='chunk-card'>"
-                f"<div class='chunk-meta'><b>[{index}]</b> {escape_html(location)} "
-                f"&nbsp;|&nbsp; {' · '.join(scores)} {used}</div>"
-                f"<div class='chunk-text'>{escape_html(chunk.context_text[:900])}</div>"
+                f"<div class='chunk-card{' cited' if chunk.chunk_id in cited_ids else ''}'>"
+                f"  <div class='chunk-head'>"
+                f"    <span class='chunk-id'>[{index}] {escape_html(source_id)}</span>"
+                f"    <span class='chunk-score'>{scored.confidence:.2f}</span>"
+                f"  </div>"
+                f"  <div class='chunk-text'>{escape_html(chunk.context_text[:520])}</div>"
+                f"  <div class='score-bar'><span style='width:{scored.confidence * 100:.0f}%'></span></div>"
+                f"  <div class='chunk-meta'>{escape_html(locator)}"
+                f"{' &nbsp;·&nbsp; ' + escape_html(' · '.join(detail)) if detail else ''}"
+                f"{' &nbsp;·&nbsp; CITED' if chunk.chunk_id in cited_ids else ''}</div>"
                 f"</div>",
                 unsafe_allow_html=True,
             )
+
+
+def render_answer(result) -> None:
+    """Render the answer as the design's 'Synthesized Insight' card."""
+    stats = result.trace.get("stats", {})
+    score = stats.get("groundedness")
+    confidence = float(score) if isinstance(score, (int, float)) else (
+        1.0 if result.grounded else 0.0
+    )
+    sources = len({c.chunk_id for c in result.citations if c.marker}) or len(result.contexts)
+
+    body = escape_html(result.answer)
+    st.markdown(
+        f"<div class='insight-card'>"
+        f"  {confidence_pill(confidence)}"
+        f"  <div class='insight-head'>"
+        f"    <div class='insight-icon'>✦</div>"
+        f"    <div><div class='insight-title'>Synthesized Insight</div>"
+        f"    <div class='insight-meta'>Generated from {sources} document "
+        f"source{'s' if sources != 1 else ''}</div></div>"
+        f"  </div>"
+        f"  <div class='insight-body'>{body}</div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def render_trace(trace: dict) -> None:
@@ -229,8 +225,8 @@ def render_trace(trace: dict) -> None:
 def citation_chips(citations) -> str:
     """Render citation markers as inline chips."""
     return " ".join(
-        f"<span class='cite-chip'>{c.marker} {escape_html(c.document)}"
-        f"{f' p.{c.page}' if c.page else ''}</span>"
+        f"<span class='cite-chip'><span class='n'>{c.marker}</span> "
+        f"{escape_html(c.document)}{f' p.{c.page}' if c.page else ''}</span>"
         for c in citations if c.marker
     )
 
@@ -238,7 +234,13 @@ def citation_chips(citations) -> str:
 # --------------------------------------------------------------------------- #
 # Header
 # --------------------------------------------------------------------------- #
-st.markdown("<div class='hero-title'>Concept Tutor</div>", unsafe_allow_html=True)
+st.markdown(
+    "<div class='hero-wrap'>"
+    "  <div class='hero-mark'>⚡</div>"
+    "  <div class='hero-title'>Concept <span class='accent'>Tutor</span></div>"
+    "</div>",
+    unsafe_allow_html=True,
+)
 st.markdown(
     "<div class='hero-sub'>Ask about your documents and get an explanation at the "
     "level you choose — grounded in sources, with citations.</div>",
@@ -364,7 +366,10 @@ if "messages" not in st.session_state:
 
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+        if message["role"] == "assistant" and message.get("result") is not None:
+            render_answer(message["result"])
+        else:
+            st.markdown(message["content"])
         if message["role"] == "assistant":
             chips = citation_chips(message.get("citations", []))
             if chips:
@@ -392,7 +397,7 @@ if prompt := st.chat_input("Ask about a concept in your documents…"):
             st.error(f"{type(exc).__name__}: {exc}")
             st.stop()
 
-        st.markdown(result.answer)
+        render_answer(result)
 
         if not result.grounded:
             st.warning(
@@ -424,4 +429,5 @@ if prompt := st.chat_input("Ask about a concept in your documents…"):
             "citations": result.citations,
             "contexts": result.contexts,
             "trace": result.trace,
+            "result": result,
         })

@@ -256,6 +256,14 @@ with st.sidebar:
         type=[e.lstrip(".") for e in app.config.ingestion.allowed_extensions],
         accept_multiple_files=True,
         label_visibility="collapsed",
+        help=f"Up to {app.config.ingestion.max_file_size_mb:.0f} MB per file.",
+    )
+    # Streamlit's own dropzone caption reports server.maxUploadSize, which is a
+    # transport limit and can be larger than what the ingestion layer accepts.
+    # State the effective limit so an upload is never advertised then rejected.
+    st.caption(
+        f"Limit {app.config.ingestion.max_file_size_mb:.0f} MB per file · "
+        f"{len(app.config.ingestion.allowed_extensions)} formats supported"
     )
     if uploaded and st.button("Process documents", use_container_width=True, type="primary"):
         progress = st.progress(0.0)

@@ -8,9 +8,12 @@ font = "sans serif"
 
 [server]
 headless = true
-enableCORS = false
+# Keep XSRF protection on. Setting enableCORS=false alongside it is
+# contradictory and Streamlit overrides it back to true with a warning.
 enableXsrfProtection = true
-# Matches ingestion.max_file_size_mb; the app validates uploads again server-side.
+# Must not exceed ingestion.max_file_size_mb, or the uploader advertises a
+# limit the application layer then rejects. The cloud profile lowers the
+# application limit to 5 MB and the UI reflects that at runtime.
 maxUploadSize = 50
 
 [browser]

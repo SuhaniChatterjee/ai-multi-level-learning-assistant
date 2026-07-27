@@ -77,42 +77,87 @@ html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 # --------------------------------------------------------------------------- #
 # Bootstrap (cached across reruns so models load once)
 # --------------------------------------------------------------------------- #
+def on_managed_host() -> bool:
+    """Whether we are running on a managed host with a tight memory budget.
+
+    Detection must not depend on a secret being configured correctly: if it did,
+    a missing secret would silently load a 1 GB local LLM and the container
+    would be OOM-killed with an unhelpful "Error running app" page. So we check
+    several independent signals, any one of which is sufficient.
+    """
+    if os.environ.get("SPACE_ID") or os.environ.get("CONCEPT_TUTOR_CLOUD"):
+        return True
+    # Streamlit Community Cloud checks the repo out under /mount/src.
+    if Path.cwd().as_posix().startswith("/mount/src"):
+        return True
+    if os.environ.get("STREAMLIT_RUNTIME_ENV") or os.environ.get("STREAMLIT_SHARING_MODE"):
+        return True
+    # Secrets are normally mirrored into os.environ, but reading st.secrets
+    # directly covers the case where they are not.
+    try:
+        if str(st.secrets.get("CONCEPT_TUTOR_CLOUD", "")).strip():
+            return True
+    except Exception:  # noqa: BLE001 - no secrets file configured
+        pass
+    return False
+
+
+CLOUD = on_managed_host()
+
+
 @st.cache_resource(show_spinner="Loading models… (the first run downloads them)")
-def bootstrap():
-    """Build the shared Application once per Streamlit process."""
+def bootstrap(cloud: bool):
+    """Build the shared Application once per Streamlit process.
+
+    The cloud profile is deliberately minimal. A free container has roughly
+    1 GB of RAM, and every optional model is a download plus a resident
+    allocation, so the profile keeps exactly one small encoder in memory:
+
+    * no LLM (extractive answering)   — saves ~1 GB
+    * no cross-encoder (MMR reranking) — saves ~90 MB and a download
+    * MiniLM rather than BGE           — smallest solid embedder
+
+    Everything else in the pipeline still runs. Local runs get the full stack.
+    """
     from backend.pipelines.app import Application
 
     overrides: dict = {}
-    # Managed free hosts (Streamlit Community Cloud, HF Spaces) give a writable
-    # working directory and roughly 1 GB of RAM. A local LLM does not fit in
-    # that budget, so the cloud profile runs in extractive mode: no generator is
-    # loaded, and answers are composed from retrieved source sentences. That
-    # keeps the memory footprint to the two small encoders (~250 MB total) while
-    # still exercising the whole retrieval stack, which is the interesting part.
-    if os.environ.get("SPACE_ID") or os.environ.get("CONCEPT_TUTOR_CLOUD"):
+    if cloud:
         overrides = {
             "paths": {
                 "store_dir": "data/store",
                 "cache_dir": "data/cache",
                 "upload_dir": "data/uploads",
             },
-            "embedding": {"model_name": "BAAI/bge-small-en-v1.5"},
-            "reranker": {"model_name": "cross-encoder/ms-marco-MiniLM-L-6-v2"},
+            "embedding": {
+                "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+                "batch_size": 16,          # smaller peak allocation
+            },
             "llm": {"provider": "extractive"},
-            # Public demo: keep uploads modest so one visitor cannot exhaust
-            # the container's memory or disk.
-            "ingestion": {"max_file_size_mb": 10.0},
+            "reranker": {"enabled": False},
+            "retrieval": {"top_k": 10},
+            # Public demo: one visitor must not be able to exhaust the container.
+            "ingestion": {"max_file_size_mb": 5.0, "summarize_on_ingest": False},
+            "observability": {"trace_file": None},
         }
     application = Application(load_config(overrides=overrides or None))
-    # Give a fresh deployment something to demonstrate immediately.
     application.seed_if_empty()
     return application
 
 
 try:
-    app = bootstrap()
+    app = bootstrap(CLOUD)
 except Exception as exc:  # noqa: BLE001
+    import traceback
+
     st.error(f"Failed to start Concept Tutor: {type(exc).__name__}: {exc}")
+    with st.expander("Traceback"):
+        st.code(traceback.format_exc())
+    st.info(
+        "If this is a memory limit on a free tier, reduce the footprint via the "
+        "app's Secrets: `RAG_RERANKER__ENABLED = \"false\"` and "
+        "`RAG_RETRIEVAL__TOP_K = \"10\"`."
+    )
     st.stop()
 
 health = app.health()

@@ -1,4 +1,0 @@
-# apt packages installed by HuggingFace Spaces at build time.
-# Enables OCR for scanned PDFs and images.
-tesseract-ocr
-tesseract-ocr-eng

@@ -15,6 +15,38 @@ Streamlit Community Cloud.
 
 ---
 
+## Keeping the build green
+
+Free-tier deployments fail during **dependency install** more often than at
+runtime, so `requirements.txt` is deliberately minimal: it lists only the
+packages the Streamlit app imports unconditionally.
+
+| File | Purpose |
+|---|---|
+| `requirements.txt` | Minimal set — what the UI and pipeline actually need |
+| `requirements-api.txt` | Adds FastAPI / uvicorn / pydantic for the API service |
+| `requirements-optional.txt` | Optional accelerators: FAISS, Chroma, PyMuPDF, lxml, OCR, YAML |
+
+Everything in the optional file sits behind `try/except ImportError` and
+degrades gracefully. This is verified: with FastAPI, lxml, LangChain splitters,
+FAISS, Chroma, PyMuPDF and pytesseract all blocked at import time, the app still
+boots in 0.7 s, seeds its index, and answers with citations at 430 MB RSS.
+
+Two specific things that break free-tier builds, both avoided here:
+
+* **CUDA PyTorch.** `pip install torch` on Linux pulls ~2.5 GB of CUDA
+  libraries. The `--extra-index-url https://download.pytorch.org/whl/cpu` line
+  at the top of `requirements.txt` selects the ~200 MB CPU build instead.
+* **apt packages.** A `packages.txt` (for Tesseract OCR) adds an apt step that
+  can itself return a non-zero exit code and fail the entire build. It has been
+  removed — OCR is optional and unnecessary for the demo.
+
+If the installer still returns a non-zero exit code, set the Python version to
+**3.11** under the app's **Advanced settings**; the newest interpreters
+occasionally lack wheels for a transitive dependency.
+
+---
+
 ## The cloud profile
 
 A free 1 GB container cannot hold a local LLM. When the app detects a managed

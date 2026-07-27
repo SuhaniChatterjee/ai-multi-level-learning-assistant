@@ -1,34 +1,25 @@
-# Concept Tutor — runtime dependencies.
+# Concept Tutor — dependencies for the deployed Streamlit app.
 #
-# Everything here is free and open source. No paid APIs, no OpenAI, no
-# Anthropic, no Pinecone. The system runs entirely locally.
+# Deliberately minimal: this is the exact set the UI and RAG pipeline import
+# unconditionally. Everything else in the project (the FastAPI service, FAISS,
+# Chroma, PyMuPDF, OCR, YAML config, LangChain splitters) sits behind
+# try/except ImportError and degrades gracefully, so it is NOT listed here.
+# Fewer packages means fewer ways for a free-tier build to fail.
 #
-# CPU-only PyTorch: the default torch wheel bundles ~2 GB of CUDA libraries,
-# which overruns the disk and memory budget of every free container host.
-# This index serves the CPU build instead (~200 MB).
+#   pip install -r requirements.txt              # app + pipeline
+#   pip install -r requirements-api.txt          # + FastAPI service
+#   pip install -r requirements-optional.txt     # + optional accelerators
+#
+# CPU-only PyTorch. The default Linux wheel pulls ~2.5 GB of CUDA libraries,
+# which overruns the disk and time budget of every free container host.
 --extra-index-url https://download.pytorch.org/whl/cpu
 
-# --- core ---
 streamlit>=1.30
-fastapi>=0.110
-uvicorn>=0.27
-pydantic>=2.5
-
-# --- models ---
-torch>=2.1
-sentence-transformers>=2.5
+torch>=2.2
 transformers>=4.38
-numpy>=1.24,<3
-
-# --- chunking ---
-langchain-text-splitters>=0.0.1
-
-# --- document loading ---
+sentence-transformers>=2.5
+numpy>=1.24
 pypdf>=4.0
 beautifulsoup4>=4.12
-lxml>=4.9
 bleach>=6.0
 requests>=2.31
-
-# --- utilities ---
-python-dotenv>=1.0

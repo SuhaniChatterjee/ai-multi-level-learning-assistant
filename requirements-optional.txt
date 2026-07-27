@@ -1,21 +1,30 @@
-# Optional accelerators. None of these are required — the app detects each at
-# runtime and falls back to a built-in implementation when it is missing.
+# Optional accelerators. Every one of these is detected at runtime; the app
+# falls back to a built-in implementation when they are absent.
 
-# Vector store backends. The default NumPy store needs nothing extra and is
-# exact; these matter above ~1M chunks.
-faiss-cpu>=1.7            # set vector_store.backend = "faiss"
-chromadb>=0.4             # set vector_store.backend = "chroma"
+# Faster/again-exact vector backends (the default NumPy store needs nothing).
+faiss-cpu>=1.7            # vector_store.backend = "faiss"
+chromadb>=0.4             # vector_store.backend = "chroma"
 
-# Higher-fidelity PDF extraction (real font sizes -> better heading detection).
+# Better PDF extraction: real font sizes improve heading detection.
 PyMuPDF>=1.23
 
-# OCR for scanned documents and images.
-# Also requires the tesseract binary (see packages.txt / brew install tesseract).
+# Faster HTML parsing (falls back to the stdlib html.parser).
+lxml>=5.0
+
+# LangChain's RecursiveCharacterTextSplitter (chunking.strategy = "recursive").
+# Without it the chunker uses its own sentence-aware packing.
+langchain-text-splitters>=0.0.1
+
+# Images: OCR needs the tesseract binary too (apt install tesseract-ocr).
+pillow>=10.0
 pytesseract>=0.3.10
 
-# YAML config files (config.yaml). JSON works without this.
+# YAML config files (config.yaml). JSON config works without this.
 PyYAML>=6.0
 
-# Test suite.
+# .env loading
+python-dotenv>=1.0
+
+# Tests
 pytest>=7.4
-httpx>=0.27               # FastAPI TestClient
+httpx>=0.27

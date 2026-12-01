@@ -19,16 +19,27 @@ Upload documents, ask questions, and get an explanation at the level you choose 
 
 **Live demo:** [concept-tutor.streamlit.app](https://concept-tutor.streamlit.app)
 
-Every component is free. The entire pipeline runs locally on CPU with
-open-source models; the hosted demo adds a free-tier hosted LLM (Gemini) for
-generation, because a 1 GB container cannot hold one.
+**Stack:** Python · LangChain · FAISS · sentence-transformers · Streamlit,
+with a hosted Gemini model (through LangChain) for generation.
+
+| Component | Implementation |
+|---|---|
+| Chunking | Context-aware: heading/section-aware, semantic (topic-shift) boundaries, tables and code kept whole, parent-child linking; LangChain `RecursiveCharacterTextSplitter` for size-bounded splits |
+| Embeddings | sentence-transformers `all-MiniLM-L6-v2` |
+| Vector index | FAISS (`IndexFlatIP` over normalised vectors = exact cosine) |
+| Hybrid retrieval | BM25 (implemented from scratch) + dense FAISS search, fused with Reciprocal Rank Fusion |
+| Reranking | sentence-transformers cross-encoder `ms-marco-MiniLM-L-6-v2` |
+| Query rewriting | History-aware rewriting, expansion, multi-query, HyDE |
+| Generation | LangChain `ChatOpenAI` against Gemini's OpenAI-compatible API; 7 explanation levels from ELI5 to Interview and beyond |
+| Grounding | Enforced `[n]` citations to document/page/section, groundedness score, extractive fallback |
 
 | Measured | Value |
 |---|---|
-| Retrieval latency (hybrid BM25 + dense + RRF), 1k–5k chunks | **p50 2–3 ms, p95 < 4 ms** |
-| End-to-end incl. cross-encoder rerank, 1k–5k chunks | **p50 ~115–125 ms** |
+| Retrieval latency (hybrid BM25 + FAISS + RRF), 1k–5k chunks | **p50 ~5 ms** |
+| Retrieval + cross-encoder rerank, 1k–5k chunks | **p50 ~38 ms, p95 < 300 ms** |
+| Live app, full question including rerank (warm) | **~190 ms** |
 | Seed-corpus retrieval eval | Recall@5 0.97 · MRR 1.0 · NDCG@5 1.0 |
-| Tests | 175, run in CI on every push and pull request |
+| Tests | 177, run in CI on every push and pull request |
 
 (`python scripts/benchmark.py`, `python scripts/evaluate.py`. The seed corpus is
 small, so the eval numbers show the pipeline works rather than how it ranks at
@@ -67,7 +78,7 @@ flowchart TD
         C --> D[Context-aware chunking<br/>section → sentence → semantic]
         D --> E[Parent-child linking]
         E --> F[Batch embedding + cache]
-        F --> G[(Vector store<br/>NumPy · FAISS · Chroma)]
+        F --> G[(Vector store<br/>FAISS · NumPy · Chroma)]
     end
 
     subgraph Query["Query (read path)"]
@@ -100,9 +111,9 @@ backend/
   utils/        domain types, structured logging & tracing, text, security
   ingestion/    loaders (8 formats), context-aware chunking, write-path service
   embeddings/   batching, on-disk cache, asymmetric query/doc prefixes
-  vectorstore/  NumPy (default, no deps) · FAISS · Chroma, one interface
+  vectorstore/  FAISS (default) · NumPy (no deps) · Chroma, one interface
   retriever/    Okapi BM25 (from scratch), dense, hybrid + RRF
-  reranker/     cross-encoder (PyTorch or ONNX Runtime), MMR fallback
+  reranker/     sentence-transformers cross-encoder; ONNX and MMR fallbacks
   llm/          Ollama · hosted OpenAI-compatible API · local transformers · HF endpoint, auto-detected
   prompts/      7 modes, citation enforcement, injection-hardened templates
   memory/       window + summary-buffer conversation memory
@@ -192,7 +203,7 @@ Environment variables use `RAG_<SECTION>__<FIELD>`:
 export RAG_RETRIEVAL__TOP_K=30
 export RAG_CHUNKING__CHUNK_SIZE=1200
 export RAG_EMBEDDING__MODEL_NAME=BAAI/bge-base-en-v1.5
-export RAG_VECTOR_STORE__BACKEND=faiss
+export RAG_VECTOR_STORE__BACKEND=numpy     # default is faiss
 export RAG_LLM__TEMPERATURE=0.2
 ```
 
@@ -246,14 +257,15 @@ there is no LLM-judge API bill.
 
 ## Deployment
 
-Deploy free to **Streamlit Community Cloud**. On a managed host the app
-switches to a cloud profile that fits a 1 GB container with no PyTorch:
+Deploy free to **Streamlit Community Cloud**. The deployed app runs the same
+stack as local runs (sentence-transformers embeddings and cross-encoder, FAISS,
+LangChain) on CPU PyTorch, at about 0.75 GB resident memory. The only thing it
+cannot hold is a local LLM, so:
 
-- **LLM:** a hosted model when `GEMINI_API_KEY` is set in the app's Secrets, so
-  each explanation level genuinely rewrites the answer. Without a key, answers
-  are composed extractively from source sentences (grounded and cited).
-- **Reranking:** the `ms-marco-MiniLM-L-6-v2` cross-encoder on ONNX Runtime.
-- **Embeddings:** MiniLM on ONNX Runtime.
+- **LLM:** a hosted Gemini model when `GEMINI_API_KEY` is set in the app's
+  Secrets, so each explanation level genuinely rewrites the answer. Without a
+  key, answers are composed extractively from source sentences (grounded and
+  cited).
 
 Every generated answer still passes the groundedness gate; if the hosted model
 fails or drifts from the sources, the pipeline falls back to an extractive,
@@ -274,7 +286,7 @@ pip install -r requirements.txt pytest httpx PyYAML python-dotenv
 pytest -q
 ```
 
-175 tests cover ingestion (formats, chunking, security limits), retrieval (BM25,
+177 tests cover ingestion (formats, chunking, security limits), retrieval (BM25,
 fusion, vector store), reranking, the hosted LLM client, the RAG pipeline and
 security (prompt-injection filtering, SSRF, upload validation). CI runs them on
 Python 3.11 and 3.12, then indexes the seed corpus and runs the retrieval eval.

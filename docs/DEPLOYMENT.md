@@ -18,29 +18,27 @@ Streamlit Community Cloud.
 ## Keeping the build green
 
 Free-tier deployments fail during **dependency install** more often than at
-runtime, so `requirements.txt` is deliberately minimal: it lists only the
-packages the Streamlit app imports unconditionally.
+runtime, so `requirements.txt` lists only what the deployed app uses, and
+everything else is optional.
 
 | File | Purpose |
 |---|---|
-| `requirements.txt` | Minimal set — what the UI and pipeline actually need |
+| `requirements.txt` | The deployed stack: Streamlit, CPU PyTorch, sentence-transformers, FAISS, LangChain |
 | `requirements-api.txt` | Adds FastAPI / uvicorn / pydantic for the API service |
-| `requirements-optional.txt` | Optional accelerators: FAISS, Chroma, PyMuPDF, lxml, OCR, YAML |
+| `requirements-optional.txt` | Optional extras: Chroma, ONNX Runtime fallback, PyMuPDF, lxml, OCR, YAML |
 
 Everything in the optional file sits behind `try/except ImportError` and
-degrades gracefully. This is verified: with FastAPI, lxml, LangChain splitters,
-FAISS, Chroma, PyMuPDF and pytesseract all blocked at import time, the app still
-boots in 0.7 s, seeds its index, and answers with citations at 430 MB RSS.
+degrades gracefully.
 
-Two specific things that break free-tier builds, both avoided here:
+Two specific things that break free-tier builds, both handled here:
 
-* **PyTorch.** Even the CPU-only wheel is 427 MB, and it is the single most
-  common cause of a failed free-tier install. The deployed app does not use it
-  at all: the ONNX Runtime embedding backend runs the same MiniLM network in a
-  17 MB runtime with a 23 MB int8 model. Measured side by side, retrieval
-  results are **identical**, ingestion is 6x faster, and resident memory drops
-  from 430 MB to 156 MB. Install `requirements-torch.txt` locally if you want
-  sentence-transformers, cross-encoder reranking, or a local transformers LLM.
+* **PyTorch's default wheel.** On Linux, PyPI's torch wheel bundles ~2 GB of
+  CUDA libraries a CPU container never uses. `requirements.txt` adds the
+  PyTorch CPU index (`--extra-index-url .../whl/cpu`), so the CPU-only wheel
+  is installed instead.
+* **FAISS + PyTorch import order.** Both bundle an OpenMP runtime; loading
+  faiss before torch made the first embedding call segfault (reproduced on
+  macOS). The FAISS store imports torch first.
 * **apt packages.** A `packages.txt` (for Tesseract OCR) adds an apt step that
   can itself return a non-zero exit code and fail the entire build. It has been
   removed — OCR is optional and unnecessary for the demo.
@@ -60,12 +58,14 @@ host (`CONCEPT_TUTOR_CLOUD=1`, or `SPACE_ID` on Spaces) it switches to a
 | Setting | Local default | Cloud profile | Why |
 |---|---|---|---|
 | LLM | `google/flan-t5-base` | **hosted Gemini** if `GEMINI_API_KEY` is in Secrets, else **extractive** | A local LLM needs ~1 GB. A hosted model lets the explanation levels genuinely rewrite answers; without a key, answers are composed from source sentences |
-| Embeddings | sentence-transformers | **ONNX Runtime**, same MiniLM | No PyTorch: 17 MB runtime vs a 427 MB wheel, identical retrieval |
-| Reranker | cross-encoder (torch) | **same cross-encoder on ONNX Runtime** | ~23 MB model, no torch; MMR only if it cannot be downloaded |
+| Embeddings | sentence-transformers MiniLM | **same** (CPU PyTorch) | CPU wheel from the PyTorch index keeps the install small |
+| Reranker | sentence-transformers cross-encoder | **same** | Loaded once at startup; ONNX/MMR only as fallbacks |
+| Vector index | FAISS | **FAISS** | Exact cosine via `IndexFlatIP` |
 | Upload cap | 50 MB (CLI/API), 10 MB (web UI) | 10 MB | One visitor cannot exhaust the container |
 | Index | persisted | seeded from `data/seed/` on boot | Managed storage is ephemeral |
 
-Measured on this profile: **159 MB peak RSS, 1.0 s cold boot, 9-74 ms per query.**
+Measured on this profile (locally, CPU): **~0.75 GB resident memory, ~20 s cold
+boot including model download, ~190 ms per question once warm.**
 
 ### Secrets for the hosted model
 
@@ -78,7 +78,7 @@ GEMINI_API_KEY = "..."          # free key from aistudio.google.com/apikey
 
 Without the key the app still works, in extractive mode.
 
-This is a deliberate trade: the demo showcases the retrieval engineering —
+Without a key, the demo still showcases the retrieval engineering —
 hybrid search, RRF, cross-encoder reranking, citations, groundedness — which is
 the substantive part, without pretending a 1 GB box can host a good generator.
 Anyone running it locally with Ollama gets paraphrased answers too.

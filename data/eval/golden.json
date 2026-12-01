@@ -1,0 +1,66 @@
+{
+  "description": "Golden evaluation set for the bundled seed corpus (data/seed/). Relevance is declared by section breadcrumb and keywords rather than chunk ids, so the set stays valid when chunking parameters change — which is exactly what you tune against it.",
+  "corpus": "data/seed/retrieval_augmented_generation.md",
+  "cases": [
+    {
+      "question": "Why combine BM25 with dense vector search?",
+      "relevant_sections": ["Hybrid Retrieval"],
+      "expected_answer": "Dense retrieval captures semantic similarity and paraphrase but misses rare literal tokens; BM25 matches exact tokens but is blind to synonyms. Combining them with Reciprocal Rank Fusion covers both failure modes."
+    },
+    {
+      "question": "What does Reciprocal Rank Fusion do?",
+      "relevant_sections": ["Hybrid Retrieval"],
+      "expected_answer": "It merges ranked lists using only rank position, avoiding the need to normalise incompatible score scales, and rewards documents that several retrievers agree on."
+    },
+    {
+      "question": "What is a good chunk size and overlap?",
+      "relevant_sections": ["Chunking"],
+      "expected_answer": "Typically 500 to 1000 characters with 10 to 20 percent overlap."
+    },
+    {
+      "question": "Why is a cross-encoder more accurate than a bi-encoder?",
+      "relevant_sections": ["Reranking"],
+      "expected_answer": "A cross-encoder scores query and document jointly with full attention between them, whereas a bi-encoder embeds them independently so they never interact."
+    },
+    {
+      "question": "How many candidates should be reranked?",
+      "relevant_sections": ["Reranking"],
+      "expected_answer": "Retrieve roughly twenty candidates cheaply and rerank them down to five."
+    },
+    {
+      "question": "What is HyDE?",
+      "relevant_sections": ["Query Transformation"],
+      "expected_answer": "Hypothetical Document Embeddings generates a plausible answer and embeds that instead of the question, because answers lie closer to passages than questions do in embedding space."
+    },
+    {
+      "question": "Why do BGE and E5 models need prefixes?",
+      "relevant_sections": ["Embeddings"],
+      "expected_answer": "They are trained asymmetrically with different prefixes for queries and passages; omitting the prefixes measurably degrades retrieval accuracy."
+    },
+    {
+      "question": "How do you defend against prompt injection from documents?",
+      "relevant_sections": ["Prompt Injection"],
+      "expected_answer": "Fence retrieved content in explicit delimiters, state that it is data rather than instructions, and neutralise instruction-like spans before they reach the prompt."
+    },
+    {
+      "question": "Which metrics measure retrieval quality?",
+      "relevant_sections": ["Evaluation"],
+      "expected_answer": "Precision@K, Recall@K, Mean Reciprocal Rank and Hit Rate."
+    },
+    {
+      "question": "What does groundedness measure?",
+      "relevant_sections": ["Evaluation"],
+      "expected_answer": "The overlap between an answer's content and the supplied sources; a low score signals hallucination."
+    },
+    {
+      "question": "Why does RAG reduce hallucination?",
+      "relevant_sections": ["Retrieval-Augmented Generation"],
+      "expected_answer": "It fetches relevant documents at query time and conditions the model on them instead of relying only on knowledge stored in weights, making answers auditable."
+    },
+    {
+      "question": "What is query rewriting used for?",
+      "relevant_sections": ["Query Transformation"],
+      "expected_answer": "Resolving a context-dependent follow-up into a standalone question using conversation history."
+    }
+  ]
+}

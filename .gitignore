@@ -1,24 +1,26 @@
-# Environments
-.env
-.venv
-env/
-venv/
-ENV/
-
-# Secrets
-.streamlit/secrets.toml
-
-# OS
-.DS_Store
-
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
+.venv/
+venv/
 
-# Temporary scripts
+# Environment
+.env
 run.sh
 
-# Data
-data/faiss_index.bin
-data/chunks.pkl
+# Runtime data — indexes, caches, uploads and traces are all regenerable.
+# data/seed/ is tracked: it is the demo corpus a fresh deployment indexes.
+data/store/
+data/cache/
+data/uploads/
+data/eval/results/
+data/traces.jsonl
+data/*.bin
+data/*.pkl
+
+# Local config overrides
+config.local.yaml
+
+# OS
+.DS_Store

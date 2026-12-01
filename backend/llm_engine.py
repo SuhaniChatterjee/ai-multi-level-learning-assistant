@@ -1,75 +1,68 @@
-import os
-from dotenv import load_dotenv
-from langchain_huggingface import HuggingFaceEndpoint, ChatHuggingFace
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+"""Backwards-compatibility shim for the original LLM module.
 
-load_dotenv()
+The original called the HuggingFace Inference API directly, which required a
+network connection and an API token. Generation now goes through the pluggable
+provider layer in :mod:`backend.llm`, which prefers a local model and falls back
+across providers — so the default path needs no token and no network.
+
+``generate_response`` and ``rephrase_question`` keep their original signatures.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from backend.llm.base import Message
+from backend.utils.observability import get_logger
+
+logger = get_logger(__name__)
+
+__all__ = ["generate_response", "get_chat_model", "rephrase_question"]
+
+
+def _llm():
+    from backend.pipelines.app import get_app
+
+    return get_app().llm
+
 
 def get_chat_model():
-    """Helper function to instantiate the ChatHuggingFace model."""
-    api_token = os.environ.get("HUGGINGFACEHUB_API_TOKEN")
-    if not api_token:
-        raise ValueError("Missing HUGGINGFACEHUB_API_TOKEN environment variable. Please export it before running.")
-        
-    # Using Qwen2.5-72B-Instruct as it reliably supports serverless conversational endpoints on HF API
-    repo_id = "Qwen/Qwen2.5-72B-Instruct"
-    llm = HuggingFaceEndpoint(
-        repo_id=repo_id,
-        max_new_tokens=1024,
-        huggingfacehub_api_token=api_token,
-        temperature=0.3
-    )
-    return ChatHuggingFace(llm=llm)
+    """Return the active LLM provider.
 
-def rephrase_question(chat_history: list, current_question: str) -> str:
+    The original returned a LangChain ``ChatHuggingFace``; it now returns a
+    provider object exposing ``generate`` / ``stream``.
     """
-    Given a chat history and the latest user question, formulate a standalone question 
-    which can be understood without the chat history.
+    return _llm()
+
+
+def generate_response(prompt: str, chat_history: Sequence[dict[str, Any]] | None = None) -> str:
+    """Generate an answer for a fully built prompt."""
+    messages: list[Message] = []
+    for turn in chat_history or []:
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            messages.append(Message(role=role, content=content))  # type: ignore[arg-type]
+    messages.append(Message(role="user", content=prompt))
+
+    result = _llm().generate(messages)
+    if result.error:
+        return f"[Error] LLM generation failed: {result.error}"
+    return result.text
+
+
+def rephrase_question(chat_history: Sequence[dict[str, Any]], current_question: str) -> str:
+    """Rewrite a follow-up into a standalone question.
+
+    Now delegated to :class:`~backend.pipelines.query_transform.QueryTransformer`,
+    which validates the rewrite and falls back to the original question when the
+    model returns something degenerate.
     """
     if not chat_history:
         return current_question
-        
-    try:
-        chat_model = get_chat_model()
-        history_text = "\n".join([f"{msg['role'].capitalize()}: {msg['content']}" for msg in chat_history])
-        rephrase_prompt = f"Given the following conversation and a follow up question, rephrase the follow up question to be a standalone question, without answering it.\n\nChat History:\n{history_text}\n\nFollow Up Input: {current_question}\nStandalone question:"
-        
-        messages = [HumanMessage(content=rephrase_prompt)]
-        response = chat_model.invoke(messages)
-        standalone_q = response.content.strip()
-        # Basic cleanup if the model repeats the prefix
-        if "Standalone question:" in standalone_q:
-            standalone_q = standalone_q.split("Standalone question:")[-1].strip()
-        return standalone_q
-    except Exception as e:
-        import logging
-        logging.error(f"Error rephrasing question: {e}")
-        return current_question
+    from backend.pipelines.query_transform import QueryTransformer
+    from backend.pipelines.app import get_app
 
-def generate_response(prompt: str, chat_history: list = None) -> str:
-    """
-    Generate an answer using the HuggingFace Inference API for an open-source model.
-    """
-    try:
-        chat_model = get_chat_model()
-        messages = []
-        
-        if chat_history:
-            for msg in chat_history:
-                # Assuming chat_history is a list of dicts like: {"role": "user"/"assistant", "content": "..."}
-                # For basic chat memory, we only care about text content to provide conversation history to the model
-                if msg["role"] == "user":
-                    messages.append(HumanMessage(content=msg["content"]))
-                else:
-                    messages.append(AIMessage(content=msg.get("content", "")))
-                    
-        # Add the newest prompt which contains instructions + context + question
-        messages.append(HumanMessage(content=prompt))
-        
-        response = chat_model.invoke(messages)
-        return response.content
-        
-    except ValueError as ve:
-        raise ve
-    except Exception as e:
-        return f"[Error] LLM generation failed: {e}"
+    app = get_app()
+    transformer = QueryTransformer(app.config.query_transform, app.llm)
+    return transformer.rewrite(current_question, list(chat_history))

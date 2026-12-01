@@ -1,0 +1,28 @@
+# Optional accelerators. Every one of these is detected at runtime; the app
+# falls back to a built-in implementation when they are absent.
+
+# Alternative vector backend (FAISS, the default, is in requirements.txt).
+chromadb>=0.4             # vector_store.backend = "chroma"
+
+# Torch-free fallbacks for embeddings and reranking (embedding.backend = "onnx").
+onnxruntime>=1.17
+
+# Better PDF extraction: real font sizes improve heading detection.
+PyMuPDF>=1.23
+
+# Faster HTML parsing (falls back to the stdlib html.parser).
+lxml>=5.0
+
+# Images: OCR needs the tesseract binary too (apt install tesseract-ocr).
+pillow>=10.0
+pytesseract>=0.3.10
+
+# YAML config files (config.yaml). JSON config works without this.
+PyYAML>=6.0
+
+# .env loading
+python-dotenv>=1.0
+
+# Tests
+pytest>=7.4
+httpx>=0.27

@@ -1,0 +1,19 @@
+# Palette matches frontend/theme.py (ported from the Stitch "Aether" design).
+# Streamlit's own chrome is themed here; everything else is CSS in theme.py.
+[theme]
+base = "dark"
+primaryColor = "#4cd7f6"
+backgroundColor = "#0d1321"
+secondaryBackgroundColor = "#1a1f2e"
+textColor = "#dde2f6"
+font = "sans serif"
+
+[server]
+headless = true
+# Keep XSRF protection on; enableCORS=false contradicts it and gets overridden.
+enableXsrfProtection = true
+# Matches the cloud profile's per-file cap (frontend/app.py).
+maxUploadSize = 10
+
+[browser]
+gatherUsageStats = false

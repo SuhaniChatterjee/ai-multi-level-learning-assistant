@@ -1,0 +1,5 @@
+# requirements.txt already includes CPU PyTorch and sentence-transformers.
+# This adds transformers' generation stack for running a local LLM
+# (llm.provider = "transformers"); Ollama is the better local option.
+-r requirements.txt
+transformers>=4.38

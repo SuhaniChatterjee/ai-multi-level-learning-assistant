@@ -1,9 +1,29 @@
-streamlit
-pypdf
-langchain
-langchain-community
-langchain-huggingface
-langchain-text-splitters
-faiss-cpu
-sentence-transformers
-google-generativeai
+# Concept Tutor: dependencies for the deployed app.
+#
+#   pip install -r requirements.txt           # app + full retrieval stack
+#   pip install -r requirements-api.txt       # + FastAPI service
+#   pip install -r requirements-optional.txt  # + Chroma, PyMuPDF, OCR, ONNX
+#
+# PyTorch comes from the CPU-only index: the default PyPI wheel bundles CUDA
+# libraries (~2 GB) that a CPU container never uses.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+streamlit>=1.30
+
+# Embeddings and cross-encoder reranking
+torch>=2.2
+sentence-transformers>=2.5
+
+# Vector index
+faiss-cpu>=1.7
+
+# LangChain: text splitting and the hosted chat model (OpenAI-compatible API)
+langchain-text-splitters>=0.2
+langchain-core>=0.3
+langchain-openai>=0.2
+
+numpy>=1.24
+pypdf>=4.0
+beautifulsoup4>=4.12
+bleach>=6.0
+requests>=2.31

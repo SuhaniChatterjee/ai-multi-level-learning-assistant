@@ -36,6 +36,12 @@ class Mode:
     instructions: str
     temperature: float | None = None
     max_new_tokens: int | None = None
+    # Minimum lexical groundedness (share of the answer's content words found
+    # in the sources) before an answer is rejected. Simplifying modes are
+    # *asked* to swap jargon for everyday words and analogies, so holding them
+    # to the technical modes' bar would reject exactly the answers they exist
+    # to produce. None = the pipeline default.
+    grounding_threshold: float | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -53,6 +59,7 @@ MODES: dict[str, Mode] = {
             "Keep sentences short. Aim for one short paragraph."
         ),
         temperature=0.5,
+        grounding_threshold=0.2,
     ),
     "School": Mode(
         key="School",
@@ -65,6 +72,7 @@ MODES: dict[str, Mode] = {
             "Use short paragraphs or a brief bulleted list."
         ),
         temperature=0.4,
+        grounding_threshold=0.3,
     ),
     "College": Mode(
         key="College",

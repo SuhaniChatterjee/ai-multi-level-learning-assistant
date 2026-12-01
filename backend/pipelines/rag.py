@@ -56,6 +56,18 @@ logger = get_logger(__name__)
 # Below this groundedness score the answer is flagged as unsupported.
 GROUNDEDNESS_THRESHOLD = 0.45
 
+
+def grounding_threshold(mode: str | None) -> float:
+    """The groundedness bar for an explanation mode (see Mode.grounding_threshold)."""
+    if mode:
+        try:
+            custom = get_mode(mode).grounding_threshold
+        except Exception:  # noqa: BLE001 - unknown mode -> default bar
+            custom = None
+        if custom is not None:
+            return custom
+    return GROUNDEDNESS_THRESHOLD
+
 NO_CONTEXT_MESSAGE = (
     "I couldn't find anything relevant in the uploaded documents. "
     "Try rephrasing, or upload a document that covers this topic."
@@ -241,7 +253,7 @@ class RAGPipeline:
 
         answer_text = result.text
         fallback_reason = self._rejection_reason(answer_text, question, compressed,
-                                                 result.error)
+                                                 result.error, resolved_mode.key)
 
         # The local model produced nothing usable — answer extractively instead
         # of surfacing gibberish. Still grounded, still cited.
@@ -330,7 +342,8 @@ class RAGPipeline:
                 return
 
         streamed = "".join(parts)
-        reason = self._rejection_reason(streamed, question, compressed)
+        reason = self._rejection_reason(streamed, question, compressed,
+                                        mode=resolved_mode.key)
         if reason and self.config.llm.extractive_fallback:
             with trace.stage("extractive_fallback", reason=reason):
                 streamed = self.extractive.answer(question, compressed, resolved_mode.key)
@@ -353,7 +366,8 @@ class RAGPipeline:
     # ------------------------------------------------------------------ #
     def _rejection_reason(self, answer: str, question: str,
                           contexts: list[ScoredChunk],
-                          error: str | None = None) -> str | None:
+                          error: str | None = None,
+                          mode: str | None = None) -> str | None:
         """Why this generated answer should be rejected, or ``None`` to keep it.
 
         Two gates, in order of reliability:
@@ -381,8 +395,9 @@ class RAGPipeline:
             return None
 
         score = groundedness(answer, contexts)
-        if score < GROUNDEDNESS_THRESHOLD:
-            return f"ungrounded (groundedness={score:.2f} < {GROUNDEDNESS_THRESHOLD})"
+        threshold = grounding_threshold(mode)
+        if score < threshold:
+            return f"ungrounded (groundedness={score:.2f} < {threshold})"
         return None
 
     def _context_budget(self) -> int:
@@ -456,7 +471,8 @@ class RAGPipeline:
             if not answer:
                 answer = REFUSAL
             score = groundedness(answer, contexts)
-            grounded = score >= GROUNDEDNESS_THRESHOLD or REFUSAL.lower() in answer.lower()
+            threshold = grounding_threshold(mode)
+            grounded = score >= threshold or REFUSAL.lower() in answer.lower()
             # Small models often omit markers; still show what was retrieved.
             citations = build_citations(answer, contexts, include_uncited=True)
 
@@ -467,7 +483,7 @@ class RAGPipeline:
 
         if not grounded:
             logger.warning("Answer groundedness %.2f below threshold %.2f",
-                           score, GROUNDEDNESS_THRESHOLD)
+                           score, threshold)
 
         return RAGAnswer(
             answer=answer,

@@ -10,6 +10,7 @@ from backend.llm.base import (
     Message,
     messages_to_prompt,
 )
+from backend.llm.hosted import HostedChatProvider, hosted_api_key
 from backend.llm.providers import (
     ExtractiveProvider,
     HFEndpointProvider,
@@ -24,25 +25,29 @@ __all__ = [
     "ExtractiveProvider",
     "GenerationResult",
     "HFEndpointProvider",
+    "HostedChatProvider",
     "LLMError",
     "LLMProvider",
     "Message",
     "OllamaProvider",
     "TransformersProvider",
     "build_llm",
+    "hosted_api_key",
     "messages_to_prompt",
 ]
 
 _PROVIDERS = {
     "ollama": OllamaProvider,
     "transformers": TransformersProvider,
+    "hosted": HostedChatProvider,
     "hf_endpoint": HFEndpointProvider,
     "extractive": ExtractiveProvider,
 }
 
-# Auto-detection order: a real local chat model beats a small seq2seq model,
-# and both beat a network call. HF endpoint is opt-in only.
-_AUTO_ORDER = ("ollama", "transformers")
+# Auto-detection order: a local chat model first (private, no quota), then a
+# hosted API when a key is configured, then the small local seq2seq model.
+# HF endpoint is opt-in only.
+_AUTO_ORDER = ("ollama", "hosted", "transformers")
 
 
 def build_llm(config: LLMConfig) -> LLMProvider:

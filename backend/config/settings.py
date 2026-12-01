@@ -165,6 +165,10 @@ class RerankerConfig:
     """Cross-encoder reranking."""
 
     enabled: bool = True
+    # "auto": PyTorch cross-encoder, else the ONNX export of the same model,
+    # else MMR. "onnx" skips the PyTorch probe (used on the 1 GB deployment);
+    # "torch" never tries ONNX; "mmr" forces the embedding-similarity fallback.
+    backend: Literal["auto", "torch", "onnx", "mmr"] = "auto"
     # Falls back to embedding-similarity MMR when this model isn't available.
     model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     top_n: int = 5
@@ -203,19 +207,23 @@ class CompressionConfig:
 class LLMConfig:
     """Language model provider and decoding parameters."""
 
-    # "auto" probes: ollama daemon -> local transformers -> hf endpoint.
+    # "auto" probes: ollama daemon -> hosted API (if a key is set) -> local
+    # transformers. "hosted" is any OpenAI-compatible chat API (Gemini default).
     # "extractive" skips generation entirely and answers from source sentences.
     # That needs no LLM in memory (~1 GB saved), which is what makes the system
     # fit a free 1 GB container. Answers stay grounded and cited, just not
     # paraphrased.
     provider: Literal[
-        "auto", "transformers", "ollama", "hf_endpoint", "extractive"
+        "auto", "transformers", "ollama", "hosted", "hf_endpoint", "extractive"
     ] = "auto"
     # Local transformers model (cached offline in this environment).
     model_name: str = "google/flan-t5-base"
     # Ollama model used when the daemon is reachable.
     ollama_model: str = "llama3.1:8b"
     ollama_host: str = "http://localhost:11434"
+    # Hosted OpenAI-compatible chat API. Key: GEMINI_API_KEY or LLM_API_KEY.
+    api_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_model: str = "gemini-2.5-flash"
     # HuggingFace Inference endpoint (opt-in; requires HUGGINGFACEHUB_API_TOKEN).
     hf_repo_id: str = "Qwen/Qwen2.5-72B-Instruct"
     temperature: float = 0.3

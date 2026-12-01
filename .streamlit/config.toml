@@ -12,7 +12,8 @@ font = "sans serif"
 headless = true
 # Keep XSRF protection on; enableCORS=false contradicts it and gets overridden.
 enableXsrfProtection = true
-maxUploadSize = 50
+# Matches the cloud profile's per-file cap (frontend/app.py).
+maxUploadSize = 10
 
 [browser]
 gatherUsageStats = false

@@ -71,16 +71,18 @@ CLOUD = on_managed_host()
 def bootstrap(cloud: bool):
     """Build the shared Application once per Streamlit process.
 
-    The cloud profile is deliberately minimal. A free container has roughly
-    1 GB of RAM, and every optional model is a download plus a resident
-    allocation, so the profile keeps exactly one small encoder in memory:
+    The cloud profile is deliberately small. A free container has roughly
+    1 GB of RAM, so nothing that needs PyTorch is loaded:
 
-    * no LLM (extractive answering)   — saves ~1 GB
-    * no cross-encoder (MMR reranking) — saves ~90 MB and a download
-    * MiniLM rather than BGE           — smallest solid embedder
+    * LLM: a hosted chat API when GEMINI_API_KEY / LLM_API_KEY is set, so the
+      difficulty levels genuinely rewrite the explanation; without a key,
+      extractive answering (grounded, cited, no generation)
+    * reranking: the ms-marco MiniLM cross-encoder on ONNX Runtime (~23 MB)
+    * embeddings: MiniLM on ONNX Runtime
 
     Everything else in the pipeline still runs. Local runs get the full stack.
     """
+    from backend.llm import hosted_api_key
     from backend.pipelines.app import Application
 
     overrides: dict = {}
@@ -98,13 +100,12 @@ def bootstrap(cloud: bool):
                 "backend": "onnx",
                 "batch_size": 16,
             },
-            "llm": {"provider": "extractive"},
-            # Cross-encoder needs torch; MMR reranking uses the embedder we
-            # already loaded, so it costs nothing extra.
-            "reranker": {"enabled": True},
+            "llm": {"provider": "hosted" if hosted_api_key() else "extractive"},
+            # Same cross-encoder as local runs, on ONNX Runtime instead of torch.
+            "reranker": {"enabled": True, "backend": "onnx"},
             "retrieval": {"top_k": 10},
             # Public demo: one visitor must not be able to exhaust the container.
-            "ingestion": {"max_file_size_mb": 5.0, "summarize_on_ingest": False},
+            "ingestion": {"max_file_size_mb": 10.0, "summarize_on_ingest": False},
             "observability": {"trace_file": None},
         }
     application = Application(load_config(overrides=overrides or None))
@@ -413,7 +414,7 @@ if prompt := st.chat_input("Ask about a concept in your documents…"):
             )
         elif stats.get("extractive_fallback"):
             st.caption(
-                f"The local model's output was rejected ({stats['extractive_fallback']}); "
+                f"The model's output was rejected ({stats['extractive_fallback']}); "
                 "this answer was composed directly from the source sentences instead."
             )
 

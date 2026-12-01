@@ -8,11 +8,13 @@ to run over the whole corpus. Hence the standard two-stage design:
 
     retrieve top-K cheaply (K≈20)  ->  rerank precisely  ->  keep top-N (N≈5)
 
-The cross-encoder model is not cached in this offline environment, so
-:func:`build_reranker` degrades to :class:`MMRReranker`, which reranks using the
-embeddings already computed during retrieval and adds diversity via Maximal
-Marginal Relevance. That is weaker than a cross-encoder but strictly better than
-no reranking, and the pipeline never breaks.
+Without PyTorch (the 1 GB deployment) the same cross-encoder runs on ONNX
+Runtime (:mod:`backend.reranker.onnx_cross_encoder`). Only if neither can be
+loaded (e.g. offline with no cached model) does :func:`build_reranker` degrade
+to :class:`MMRReranker`, which reranks using the embeddings already computed
+during retrieval and adds diversity via Maximal Marginal Relevance. That is
+weaker than a cross-encoder but strictly better than no reranking, and the
+pipeline never breaks.
 """
 
 from __future__ import annotations
@@ -174,9 +176,20 @@ def _cross_encoder_available(model_name: str) -> bool:
 
 
 def build_reranker(config: RerankerConfig, embedder: Embedder) -> Reranker:
-    """Return the best reranker available in this environment."""
+    """Return the best reranker available in this environment.
+
+    Preference: PyTorch cross-encoder -> ONNX cross-encoder (same model, no
+    torch) -> MMR over the existing embeddings.
+    """
     if not config.enabled:
         return NoOpReranker()
-    if _cross_encoder_available(config.model_name):
+    backend = getattr(config, "backend", "auto")
+    if backend in ("auto", "torch") and _cross_encoder_available(config.model_name):
         return CrossEncoderReranker(config)
+    if backend in ("auto", "onnx"):
+        from backend.reranker.onnx_cross_encoder import load_onnx_cross_encoder
+
+        onnx_reranker = load_onnx_cross_encoder(config.model_name, config.batch_size)
+        if onnx_reranker is not None:
+            return onnx_reranker
     return MMRReranker(embedder, config)

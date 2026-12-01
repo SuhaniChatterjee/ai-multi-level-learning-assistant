@@ -291,7 +291,8 @@ class StatusError(Exception):
         self.status_code = status
 
 
-def _provider_with_fake_models(monkeypatch, api_model: str, behaviour: dict):
+def _provider_with_fake_models(monkeypatch, api_model: str, behaviour: dict,
+                               prefer_lite: bool = False):
     """Provider whose per-model clients raise or answer per ``behaviour``."""
     monkeypatch.setattr(
         "backend.llm.hosted.list_models",
@@ -308,7 +309,8 @@ def _provider_with_fake_models(monkeypatch, api_model: str, behaviour: dict):
             else FakeChatModel(reply=f"answer from {model_id}")
 
     monkeypatch.setattr(HostedChatProvider, "_build_chat_model", build)
-    return HostedChatProvider(LLMConfig(api_model=api_model), api_key="k"), built
+    config = LLMConfig(api_model=api_model, api_prefer_lite=prefer_lite)
+    return HostedChatProvider(config, api_key="k"), built
 
 
 def test_rank_puts_lite_models_last():
@@ -393,3 +395,29 @@ def test_warm_up_picks_model_without_raising(monkeypatch, no_keys):
     })
     assert provider.warm_up() == "gemini-3.6-flash"
     assert HostedChatProvider(LLMConfig()).warm_up() is None   # no key: no-op
+
+
+def test_prefer_lite_tries_lite_models_first(monkeypatch):
+    provider, built = _provider_with_fake_models(monkeypatch, "auto", {}, prefer_lite=True)
+    assert provider.warm_up() == "gemini-3.5-flash-lite"
+    assert built == ["gemini-3.5-flash-lite"]          # stopped at the first answer
+
+
+def test_no_responsive_model_is_re_probed_later_not_stuck(monkeypatch):
+    import backend.llm.hosted as hosted
+
+    down = {m: StatusError(503) for m in
+            ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")}
+    provider, _ = _provider_with_fake_models(monkeypatch, "auto", down, prefer_lite=True)
+    provider.warm_up()
+    assert provider._needs_probe is True               # nothing answered at startup
+
+    down.clear()                                       # the service recovers
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(hosted.time, "monotonic", lambda: clock["now"])
+    provider._last_probe = 1000.0
+    provider.config.api_reprobe_cooldown_s = 60.0
+    clock["now"] = 1061.0                              # cooldown elapsed
+    result = provider.generate(MESSAGES)
+    assert result.error is None
+    assert provider.model == "gemini-3.5-flash-lite" and provider._needs_probe is False

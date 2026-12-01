@@ -237,7 +237,13 @@ class LLMConfig:
     # With api_model="auto", probe up to this many models (best first) with a
     # tiny prompt and keep the first that answers within the probe timeout.
     api_max_probes: int = 12
-    api_probe_timeout_s: float = 6.0
+    api_probe_timeout_s: float = 12.0
+    # Try Flash-Lite before standard Flash. On the free tier the standard
+    # models are frequently overloaded (503) or rate-limited (429) while Lite
+    # answers in about a second; Lite's explanations were good at every level.
+    api_prefer_lite: bool = True
+    # After every model failed, wait this long before probing again.
+    api_reprobe_cooldown_s: float = 60.0
     # HuggingFace Inference endpoint (opt-in; requires HUGGINGFACEHUB_API_TOKEN).
     hf_repo_id: str = "Qwen/Qwen2.5-72B-Instruct"
     temperature: float = 0.3

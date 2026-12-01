@@ -64,7 +64,8 @@ def _version_key(model_id: str) -> tuple:
     return tuple(int(part) for part in numbers[0].split("."))
 
 
-def rank_chat_models(model_ids: Sequence[str], family: str = "flash") -> list[str]:
+def rank_chat_models(model_ids: Sequence[str], family: str = "flash",
+                     prefer_lite: bool = False) -> list[str]:
     """Usable chat models of ``family``, in the order to try them.
 
     Standard models first (newest version first), then the "lite" variants
@@ -86,7 +87,7 @@ def rank_chat_models(model_ids: Sequence[str], family: str = "flash") -> list[st
 
     standard = ordered([m for m in cleaned if usable(m) and "lite" not in m.lower()])
     lite = ordered([m for m in cleaned if usable(m) and "lite" in m.lower()])
-    return standard + lite
+    return lite + standard if prefer_lite else standard + lite
 
 
 def pick_chat_model(model_ids: Sequence[str], family: str = "flash") -> str | None:
@@ -131,6 +132,8 @@ class HostedChatProvider:
         self._clients: dict[str, Any] = {}    # one LangChain client per model id
         self._candidates: list[str] = [] if self.model == "auto" else [self.model]
         self._listed = False                  # fetched the endpoint's model list yet?
+        self._needs_probe = False             # no model confirmed serving yet
+        self._last_probe = 0.0
 
     @property
     def api_key(self) -> str | None:
@@ -156,7 +159,8 @@ class HostedChatProvider:
             return
         key = self._require_key()
         try:
-            ranked = rank_chat_models(list_models(self.base_url, key))
+            ranked = rank_chat_models(list_models(self.base_url, key),
+                                      prefer_lite=self.config.api_prefer_lite)
         except Exception as exc:  # noqa: BLE001
             if self._candidates:
                 logger.warning("Could not list models (%s); keeping %s.",
@@ -169,8 +173,21 @@ class HostedChatProvider:
         if not self._candidates:
             raise LLMError("The endpoint lists no usable chat model for this key.")
         if self.model == "auto":
-            self.model = self._first_responsive() or self._candidates[0]
-            logger.info("Hosted LLM model resolved: auto -> %s", self.model)
+            self._reprobe()
+
+    def _reprobe(self) -> None:
+        """Pick the first candidate that answers right now. If none does, keep
+        the best-ranked one for this request and re-probe on a later request
+        (after a cooldown) instead of staying stuck on a failing model."""
+        self._last_probe = time.monotonic()
+        chosen = self._first_responsive()
+        self._needs_probe = chosen is None
+        self.model = chosen or self._candidates[0]
+        if chosen:
+            logger.info("Hosted LLM model resolved: %s", self.model)
+        else:
+            logger.warning("No hosted model answered the probe; using %s for now and "
+                           "re-probing later.", self.model)
 
     def _first_responsive(self) -> str | None:
         """The first candidate that answers a tiny test prompt quickly.
@@ -230,6 +247,10 @@ class HostedChatProvider:
             self._require_key()
             if self.model == "auto":
                 self._load_candidates()
+            elif self._needs_probe and (
+                time.monotonic() - self._last_probe >= self.config.api_reprobe_cooldown_s
+            ):
+                self._reprobe()
             client = self._clients.get(self.model)
             if client is None:
                 client = self._clients[self.model] = self._build_chat_model(self.model)
@@ -268,6 +289,8 @@ class HostedChatProvider:
             except Exception as exc:  # noqa: BLE001
                 last_attempt = attempt == attempts - 1
                 if last_attempt or not _is_retryable(exc) or not self._advance(exc):
+                    if _is_retryable(exc) and self._listed:
+                        self._needs_probe = True   # re-check before a later request
                     raise
         raise LLMError("No hosted model attempt was made.")  # pragma: no cover
 

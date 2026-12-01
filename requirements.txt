@@ -1,25 +1,26 @@
-# Concept Tutor — dependencies for the deployed app.
+# Concept Tutor: dependencies for the deployed app.
 #
-# Deliberately torch-free. PyTorch's Linux wheel is ~427 MB and is the single
-# most common cause of failed installs on free container hosts. The ONNX
-# Runtime backend runs the same MiniLM embedding network in a 17 MB runtime
-# with a 23 MB int8 model — measured identical retrieval results, 6x faster
-# ingestion, and a 156 MB resident footprint.
-#
-#   pip install -r requirements.txt           # app + pipeline (torch-free)
-#   pip install -r requirements-torch.txt     # + sentence-transformers / local LLMs
+#   pip install -r requirements.txt           # app + full retrieval stack
 #   pip install -r requirements-api.txt       # + FastAPI service
-#   pip install -r requirements-optional.txt  # + FAISS, Chroma, PyMuPDF, OCR
+#   pip install -r requirements-optional.txt  # + Chroma, PyMuPDF, OCR, ONNX
 #
-# Everything not listed here sits behind try/except ImportError and degrades
-# gracefully, so a missing optional package never breaks the build or the app.
+# PyTorch comes from the CPU-only index: the default PyPI wheel bundles CUDA
+# libraries (~2 GB) that a CPU container never uses.
+--extra-index-url https://download.pytorch.org/whl/cpu
 
 streamlit>=1.30
 
-# Embeddings without PyTorch
-onnxruntime>=1.17
-tokenizers>=0.15
-huggingface_hub>=0.20
+# Embeddings and cross-encoder reranking
+torch>=2.2
+sentence-transformers>=2.5
+
+# Vector index
+faiss-cpu>=1.7
+
+# LangChain: text splitting and the hosted chat model (OpenAI-compatible API)
+langchain-text-splitters>=0.2
+langchain-core>=0.3
+langchain-openai>=0.2
 
 numpy>=1.24
 pypdf>=4.0

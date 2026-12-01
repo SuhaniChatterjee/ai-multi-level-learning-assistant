@@ -1,19 +1,17 @@
 # Optional accelerators. Every one of these is detected at runtime; the app
 # falls back to a built-in implementation when they are absent.
 
-# Faster/again-exact vector backends (the default NumPy store needs nothing).
-faiss-cpu>=1.7            # vector_store.backend = "faiss"
+# Alternative vector backend (FAISS, the default, is in requirements.txt).
 chromadb>=0.4             # vector_store.backend = "chroma"
+
+# Torch-free fallbacks for embeddings and reranking (embedding.backend = "onnx").
+onnxruntime>=1.17
 
 # Better PDF extraction: real font sizes improve heading detection.
 PyMuPDF>=1.23
 
 # Faster HTML parsing (falls back to the stdlib html.parser).
 lxml>=5.0
-
-# LangChain's RecursiveCharacterTextSplitter (chunking.strategy = "recursive").
-# Without it the chunker uses its own sentence-aware packing.
-langchain-text-splitters>=0.0.1
 
 # Images: OCR needs the tesseract binary too (apt install tesseract-ocr).
 pillow>=10.0

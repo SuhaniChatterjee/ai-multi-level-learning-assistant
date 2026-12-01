@@ -1,15 +1,5 @@
-# PyTorch-based backends. Needed only for:
-#   - sentence-transformers embeddings (embedding.backend = "sentence_transformers")
-#   - cross-encoder reranking
-#   - running a local LLM through transformers (llm.provider = "transformers")
-#
-# The app runs without any of this via the ONNX embedder and extractive
-# answering. Install this locally for the full experience; Ollama is a better
-# option than transformers for generation.
+# requirements.txt already includes CPU PyTorch and sentence-transformers.
+# This adds transformers' generation stack for running a local LLM
+# (llm.provider = "transformers"); Ollama is the better local option.
 -r requirements.txt
-
-# CPU-only PyTorch: the default Linux wheel bundles ~2.5 GB of CUDA libraries.
---extra-index-url https://download.pytorch.org/whl/cpu
-torch>=2.2
 transformers>=4.38
-sentence-transformers>=2.5

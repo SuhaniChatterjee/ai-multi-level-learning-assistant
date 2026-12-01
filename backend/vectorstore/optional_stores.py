@@ -32,6 +32,15 @@ class FaissVectorStore:
     def __init__(self, store_dir: Path, collection: str = "concept_tutor",
                  metric: str = "cosine", persist_on_write: bool = True) -> None:
         try:
+            # Import order matters. faiss-cpu and PyTorch each bundle their own
+            # OpenMP runtime; if faiss loads first, the first torch encode in
+            # the same process segfaults (reproduced on macOS: the app hung
+            # while embedding, then crashed with exit 139). Loading torch first
+            # lets faiss reuse the runtime that is already initialised.
+            try:
+                import torch  # noqa: F401
+            except ImportError:
+                pass
             import faiss  # type: ignore
         except ImportError as exc:  # pragma: no cover
             raise ImportError("faiss-cpu is not installed.") from exc

@@ -71,16 +71,17 @@ CLOUD = on_managed_host()
 def bootstrap(cloud: bool):
     """Build the shared Application once per Streamlit process.
 
-    The cloud profile is deliberately small. A free container has roughly
-    1 GB of RAM, so nothing that needs PyTorch is loaded:
+    The cloud profile keeps the full retrieval stack and drops only what a
+    free ~1 GB container cannot hold, a local LLM:
 
-    * LLM: a hosted chat API when GEMINI_API_KEY / LLM_API_KEY is set, so the
-      difficulty levels genuinely rewrite the explanation; without a key,
-      extractive answering (grounded, cited, no generation)
-    * reranking: the ms-marco MiniLM cross-encoder on ONNX Runtime (~23 MB)
-    * embeddings: MiniLM on ONNX Runtime
+    * LLM: a hosted chat model through LangChain when GEMINI_API_KEY /
+      LLM_API_KEY is set, so the difficulty levels genuinely rewrite the
+      explanation; without a key, extractive answering (grounded, cited)
+    * embeddings: sentence-transformers MiniLM (CPU PyTorch)
+    * vector index: FAISS
+    * reranking: sentence-transformers cross-encoder (ms-marco MiniLM)
 
-    Everything else in the pipeline still runs. Local runs get the full stack.
+    Everything else in the pipeline still runs.
     """
     from backend.llm import hosted_api_key
     from backend.pipelines.app import Application
@@ -95,14 +96,14 @@ def bootstrap(cloud: bool):
             },
             "embedding": {
                 "model_name": "sentence-transformers/all-MiniLM-L6-v2",
-                # ONNX Runtime instead of PyTorch: same network, 17 MB runtime
-                # rather than a 427 MB wheel. Measured identical retrieval.
-                "backend": "onnx",
+                "backend": "sentence_transformers",
                 "batch_size": 16,
+                "device": "cpu",
             },
+            "vector_store": {"backend": "faiss"},
             "llm": {"provider": "hosted" if hosted_api_key() else "extractive"},
-            # Same cross-encoder as local runs, on ONNX Runtime instead of torch.
-            "reranker": {"enabled": True, "backend": "onnx"},
+            # sentence-transformers cross-encoder; ONNX/MMR only as fallbacks.
+            "reranker": {"enabled": True, "backend": "auto"},
             "retrieval": {"top_k": 10},
             # Public demo: one visitor must not be able to exhaust the container.
             "ingestion": {"max_file_size_mb": 10.0, "summarize_on_ingest": False},

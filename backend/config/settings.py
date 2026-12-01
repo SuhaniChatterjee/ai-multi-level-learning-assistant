@@ -135,7 +135,9 @@ class VectorStoreConfig:
     """Vector index backend."""
 
     # "numpy" needs no extra dependency and is the default.
-    backend: Literal["numpy", "faiss", "chroma"] = "numpy"
+    # FAISS (IndexFlatIP over L2-normalised vectors = exact cosine). Falls back
+    # to the dependency-free NumPy store if faiss-cpu is not installed.
+    backend: Literal["numpy", "faiss", "chroma"] = "faiss"
     collection: str = "concept_tutor"
     metric: Literal["cosine", "l2"] = "cosine"
     persist: bool = True

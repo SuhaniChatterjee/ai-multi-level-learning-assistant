@@ -44,9 +44,9 @@ class CrossEncoderReranker:
 
     name = "cross-encoder"
 
-    def __init__(self, config: RerankerConfig | None = None) -> None:
+    def __init__(self, config: RerankerConfig | None = None, model=None) -> None:
         self.config = config or RerankerConfig()
-        self._model = None
+        self._model = model   # pass a preloaded model to skip the lazy load
 
     @property
     def model(self):
@@ -156,23 +156,28 @@ class NoOpReranker:
 
 
 @functools.lru_cache(maxsize=4)
-def _cross_encoder_available(model_name: str) -> bool:
-    """Whether the cross-encoder can actually be loaded.
+def _load_cross_encoder(model_name: str):
+    """The loaded sentence-transformers CrossEncoder, or ``None``.
 
-    Probed once per model name. In an offline environment with no cached copy
-    this returns ``False`` and the caller falls back to MMR.
+    Loaded once per process and reused by the reranker. (Probing availability
+    by loading the model and then discarding it meant the first query paid for
+    a second full load: ~4 s on a cold container.)
     """
     try:
         from sentence_transformers import CrossEncoder
 
-        CrossEncoder(model_name, max_length=512)
-        return True
+        return CrossEncoder(model_name, max_length=512)
     except Exception as exc:  # noqa: BLE001 - offline, missing model, etc.
         logger.warning(
-            "Cross-encoder '%s' unavailable (%s). Falling back to MMR reranking.",
+            "Cross-encoder '%s' unavailable (%s). Falling back.",
             model_name, type(exc).__name__,
         )
-        return False
+        return None
+
+
+def _cross_encoder_available(model_name: str) -> bool:
+    """Whether the PyTorch cross-encoder can be loaded."""
+    return _load_cross_encoder(model_name) is not None
 
 
 def build_reranker(config: RerankerConfig, embedder: Embedder) -> Reranker:
@@ -185,7 +190,7 @@ def build_reranker(config: RerankerConfig, embedder: Embedder) -> Reranker:
         return NoOpReranker()
     backend = getattr(config, "backend", "auto")
     if backend in ("auto", "torch") and _cross_encoder_available(config.model_name):
-        return CrossEncoderReranker(config)
+        return CrossEncoderReranker(config, model=_load_cross_encoder(config.model_name))
     if backend in ("auto", "onnx"):
         from backend.reranker.onnx_cross_encoder import load_onnx_cross_encoder
 

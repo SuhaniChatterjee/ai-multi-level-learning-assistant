@@ -39,7 +39,7 @@ with a hosted Gemini model (through LangChain) for generation.
 | Retrieval + cross-encoder rerank, 1k–5k chunks | **p50 ~38 ms, p95 < 300 ms** |
 | Live app, full question including rerank (warm) | **~190 ms** |
 | Seed-corpus retrieval eval | Recall@5 0.97 · MRR 1.0 · NDCG@5 1.0 |
-| Tests | 181, run in CI on every push and pull request |
+| Tests | 186, run in CI on every push and pull request |
 
 (`python scripts/benchmark.py`, `python scripts/evaluate.py`. The seed corpus is
 small, so the eval numbers show the pipeline works rather than how it ranks at
@@ -286,7 +286,7 @@ pip install -r requirements.txt pytest httpx PyYAML python-dotenv
 pytest -q
 ```
 
-181 tests cover ingestion (formats, chunking, security limits), retrieval (BM25,
+186 tests cover ingestion (formats, chunking, security limits), retrieval (BM25,
 fusion, vector store), reranking, the hosted LLM client, the RAG pipeline and
 security (prompt-injection filtering, SSRF, upload validation). CI runs them on
 Python 3.11 and 3.12, then indexes the seed corpus and runs the retrieval eval.

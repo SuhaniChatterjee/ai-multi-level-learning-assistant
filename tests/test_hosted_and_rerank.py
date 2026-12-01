@@ -285,28 +285,83 @@ def test_auto_model_is_resolved_from_the_endpoint(monkeypatch):
     assert chat.model_name == "gemini-3.8-flash"
 
 
-def test_retired_model_is_re_resolved_and_retried(monkeypatch):
-    class NotFoundError(Exception):
-        status_code = 404
+class StatusError(Exception):
+    def __init__(self, status: int, message: str = "") -> None:
+        super().__init__(f"Error code: {status} - {message}")
+        self.status_code = status
 
-    calls = {"invoke": 0}
 
-    class FlakyModel(FakeChatModel):
-        def invoke(self, messages):
-            calls["invoke"] += 1
-            if calls["invoke"] == 1:
-                raise NotFoundError("Error code: 404 - model not found")
-            return super().invoke(messages)
-
+def _provider_with_fake_models(monkeypatch, api_model: str, behaviour: dict):
+    """Provider whose per-model clients raise or answer per ``behaviour``."""
     monkeypatch.setattr(
         "backend.llm.hosted.list_models",
-        lambda base, key, timeout=15.0: ["models/gemini-3.8-flash"],
+        lambda base, key, timeout=15.0: [
+            "models/gemini-3.6-flash", "models/gemini-3.8-flash", "models/gemini-3.5-flash-lite",
+        ],
     )
-    provider = HostedChatProvider(LLMConfig(api_model="gemini-2.5-flash"), api_key="k",
-                                  chat_model=FlakyModel(reply="ok"))
-    # After re-resolution a fresh ChatOpenAI would be built; return the fake instead.
-    monkeypatch.setattr(provider, "_model", lambda overrides, _m=FlakyModel(reply="ok"): (
-        provider._chat_model.bind() if provider._chat_model else _m))
+    built = []
+
+    def build(self, model_id):
+        built.append(model_id)
+        outcome = behaviour.get(model_id, "ok")
+        return FakeChatModel(error=outcome) if isinstance(outcome, Exception) \
+            else FakeChatModel(reply=f"answer from {model_id}")
+
+    monkeypatch.setattr(HostedChatProvider, "_build_chat_model", build)
+    return HostedChatProvider(LLMConfig(api_model=api_model), api_key="k"), built
+
+
+def test_rank_puts_lite_models_last():
+    from backend.llm.hosted import rank_chat_models
+
+    ranked = rank_chat_models(["models/gemini-3.5-flash-lite", "models/gemini-3.6-flash",
+                               "models/gemini-3.8-flash", "models/gemini-3.8-flash-image"])
+    assert ranked == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+
+
+def test_overloaded_model_falls_back_to_next_and_sticks(monkeypatch):
+    provider, built = _provider_with_fake_models(
+        monkeypatch, "auto", {"gemini-3.8-flash": StatusError(503, "model is overloaded")}
+    )
+    first = provider.generate(MESSAGES)
+    assert first.error is None and first.text == "answer from gemini-3.6-flash"
+    assert provider.model == "gemini-3.6-flash"
+    second = provider.generate(MESSAGES)
+    assert second.text == "answer from gemini-3.6-flash"
+    assert built == ["gemini-3.8-flash", "gemini-3.6-flash"]   # no re-trying the bad one
+
+
+def test_quota_errors_fall_through_to_lite(monkeypatch):
+    provider, _ = _provider_with_fake_models(monkeypatch, "auto", {
+        "gemini-3.8-flash": StatusError(429, "RESOURCE_EXHAUSTED"),
+        "gemini-3.6-flash": StatusError(503, "unavailable"),
+    })
     result = provider.generate(MESSAGES)
-    assert result.error is None and result.text == "ok"
-    assert provider.model == "gemini-3.8-flash"
+    assert result.text == "answer from gemini-3.5-flash-lite"
+
+
+def test_retired_pinned_model_is_replaced(monkeypatch):
+    provider, _ = _provider_with_fake_models(
+        monkeypatch, "gemini-2.5-flash", {"gemini-2.5-flash": StatusError(404, "not found")}
+    )
+    result = provider.generate(MESSAGES)
+    assert result.error is None and provider.model == "gemini-3.8-flash"
+
+
+def test_auth_errors_do_not_trigger_fallback(monkeypatch):
+    provider, built = _provider_with_fake_models(
+        monkeypatch, "auto", {"gemini-3.8-flash": StatusError(401, "API key not valid")}
+    )
+    result = provider.generate(MESSAGES)
+    assert result.text == "" and "401" in result.error
+    assert built == ["gemini-3.8-flash"]
+
+
+def test_attempts_are_capped(monkeypatch):
+    provider, built = _provider_with_fake_models(monkeypatch, "auto", {
+        "gemini-3.8-flash": StatusError(503), "gemini-3.6-flash": StatusError(503),
+        "gemini-3.5-flash-lite": StatusError(503),
+    })
+    provider.config.api_max_model_attempts = 2
+    result = provider.generate(MESSAGES)
+    assert result.text == "" and len(built) == 2

@@ -24,7 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend.config.settings import load_config  # noqa: E402
 from backend.prompts.templates import list_modes  # noqa: E402
 from backend.utils.security import ValidationError  # noqa: E402
-from frontend.theme import confidence_pill, stylesheet  # noqa: E402
+from frontend.markup import grounding_badge, render_answer_html  # noqa: E402
+from frontend.theme import stylesheet  # noqa: E402
 
 st.set_page_config(
     page_title="Concept Tutor",
@@ -191,17 +192,13 @@ def render_sources(contexts, citations) -> None:
 
 def render_answer(result) -> None:
     """Render the answer as the design's 'Synthesized Insight' card."""
-    stats = result.trace.get("stats", {})
-    score = stats.get("groundedness")
-    confidence = float(score) if isinstance(score, (int, float)) else (
-        1.0 if result.grounded else 0.0
-    )
+    label, modifier = grounding_badge(bool(result.grounded))
     sources = len({c.chunk_id for c in result.citations if c.marker}) or len(result.contexts)
 
-    body = escape_html(result.answer)
+    body = render_answer_html(result.answer)
     st.markdown(
         f"<div class='insight-card'>"
-        f"  {confidence_pill(confidence)}"
+        f"  <div class='conf-pill{modifier}'>{label}</div>"
         f"  <div class='insight-head'>"
         f"    <div class='insight-icon'>✦</div>"
         f"    <div><div class='insight-title'>Synthesized Insight</div>"

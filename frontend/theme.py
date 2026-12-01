@@ -159,6 +159,9 @@ h1, h2, h3, h4, .hero-title {{ font-family: {t['font_display']}; letter-spacing:
     box-shadow: {t['glow']};
 }}
 .conf-pill.low {{ background: {t['tertiary']}; color: #3e0022; }}
+.insight-body p {{ margin: 0 0 0.6rem; }}
+.insight-body ul, .insight-body ol {{ margin: 0.2rem 0 0.6rem 1.2rem; padding: 0; }}
+.insight-body li {{ margin-bottom: 0.3rem; }}
 
 /* ---------- retrieved chunk cards ---------- */
 .chunk-card {{
@@ -246,9 +249,3 @@ code {{ color: {t['primary']}; background: {t['surface_high']}; }}
 hr {{ border-color: {t['border']}; }}
 </style>
 """
-
-
-def confidence_pill(score: float) -> str:
-    """Confidence badge markup, matching the design's floating pill."""
-    low = "" if score >= 0.5 else " low"
-    return f"<div class='conf-pill{low}'>{score * 100:.0f}% CONFIDENCE</div>"

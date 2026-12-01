@@ -59,7 +59,7 @@ MODES: dict[str, Mode] = {
             "Keep sentences short. Aim for one short paragraph."
         ),
         temperature=0.5,
-        grounding_threshold=0.2,
+        grounding_threshold=0.15,
     ),
     "School": Mode(
         key="School",
@@ -72,7 +72,7 @@ MODES: dict[str, Mode] = {
             "Use short paragraphs or a brief bulleted list."
         ),
         temperature=0.4,
-        grounding_threshold=0.3,
+        grounding_threshold=0.25,
     ),
     "College": Mode(
         key="College",

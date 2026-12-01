@@ -111,6 +111,11 @@ def bootstrap(cloud: bool):
         }
     application = Application(load_config(overrides=overrides or None))
     application.seed_if_empty()
+    # Choose the hosted model during startup (probing happens behind the
+    # loading spinner) instead of on the first visitor's question.
+    warm_up = getattr(application.pipeline.llm, "warm_up", None)
+    if callable(warm_up):
+        warm_up()
     return application
 
 

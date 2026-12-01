@@ -301,7 +301,7 @@ def _provider_with_fake_models(monkeypatch, api_model: str, behaviour: dict):
     )
     built = []
 
-    def build(self, model_id):
+    def build(self, model_id, timeout=None, max_tokens=None):
         built.append(model_id)
         outcome = behaviour.get(model_id, "ok")
         return FakeChatModel(error=outcome) if isinstance(outcome, Exception) \
@@ -328,7 +328,8 @@ def test_overloaded_model_falls_back_to_next_and_sticks(monkeypatch):
     assert provider.model == "gemini-3.6-flash"
     second = provider.generate(MESSAGES)
     assert second.text == "answer from gemini-3.6-flash"
-    assert built == ["gemini-3.8-flash", "gemini-3.6-flash"]   # no re-trying the bad one
+    # Probes: 3.8 fails, 3.6 answers; then one client for 3.6, reused.
+    assert built == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.6-flash"]
 
 
 def test_quota_errors_fall_through_to_lite(monkeypatch):
@@ -350,11 +351,29 @@ def test_retired_pinned_model_is_replaced(monkeypatch):
 
 def test_auth_errors_do_not_trigger_fallback(monkeypatch):
     provider, built = _provider_with_fake_models(
-        monkeypatch, "auto", {"gemini-3.8-flash": StatusError(401, "API key not valid")}
+        monkeypatch, "gemini-3.8-flash", {"gemini-3.8-flash": StatusError(401, "API key not valid")}
     )
     result = provider.generate(MESSAGES)
     assert result.text == "" and "401" in result.error
     assert built == ["gemini-3.8-flash"]
+
+
+def test_probe_skips_listed_but_unservable_models(monkeypatch):
+    provider, _ = _provider_with_fake_models(monkeypatch, "auto", {
+        "gemini-3.8-flash": StatusError(503, "high demand"),
+        "gemini-3.6-flash": TimeoutError("timed out"),
+    })
+    result = provider.generate(MESSAGES)
+    assert provider.model == "gemini-3.5-flash-lite"
+    assert result.text == "answer from gemini-3.5-flash-lite"
+
+
+def test_non_chat_models_are_not_candidates():
+    from backend.llm.hosted import rank_chat_models
+
+    ids = ["models/gemini-omni-1.2-flash", "models/gemini-3.5-transcribe",
+           "models/gemini-3.8-flash-tts", "models/gemini-3.8-live", "models/gemini-3.5-flash"]
+    assert rank_chat_models(ids) == ["gemini-3.5-flash"]
 
 
 def test_attempts_are_capped(monkeypatch):
@@ -364,4 +383,13 @@ def test_attempts_are_capped(monkeypatch):
     })
     provider.config.api_max_model_attempts = 2
     result = provider.generate(MESSAGES)
-    assert result.text == "" and len(built) == 2
+    # 3 probes (all fail), then 2 capped request attempts.
+    assert result.text == "" and len(built) == 5
+
+
+def test_warm_up_picks_model_without_raising(monkeypatch, no_keys):
+    provider, _ = _provider_with_fake_models(monkeypatch, "auto", {
+        "gemini-3.8-flash": StatusError(503, "high demand"),
+    })
+    assert provider.warm_up() == "gemini-3.6-flash"
+    assert HostedChatProvider(LLMConfig()).warm_up() is None   # no key: no-op

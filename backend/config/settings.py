@@ -225,7 +225,10 @@ class LLMConfig:
     ollama_host: str = "http://localhost:11434"
     # Hosted OpenAI-compatible chat API. Key: GEMINI_API_KEY or LLM_API_KEY.
     api_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    api_model: str = "gemini-2.5-flash"
+    # "auto" asks the endpoint which models this key can use and picks the
+    # newest standard Flash model, so a retired model name cannot break the
+    # app. Set an explicit id (e.g. "gemini-3.8-flash") to pin one.
+    api_model: str = "auto"
     # HuggingFace Inference endpoint (opt-in; requires HUGGINGFACEHUB_API_TOKEN).
     hf_repo_id: str = "Qwen/Qwen2.5-72B-Instruct"
     temperature: float = 0.3

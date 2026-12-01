@@ -250,3 +250,63 @@ def test_good_eli5_answer_passes_its_bar_but_not_the_technical_one():
             "the answers from keyword search and meaning search.")
     score = groundedness(eli5, context)
     assert grounding_threshold("ELI5") <= score < GROUNDEDNESS_THRESHOLD
+
+
+# --------------------------------------------------------------------------- #
+# Model auto-discovery
+# --------------------------------------------------------------------------- #
+from backend.llm.hosted import pick_chat_model  # noqa: E402
+
+
+def test_pick_chat_model_prefers_newest_stable_flash():
+    ids = [
+        "models/gemini-2.5-flash", "models/gemini-3.6-flash", "models/gemini-3.8-flash",
+        "models/gemini-3.8-flash-lite", "models/gemini-3.9-flash-preview-0412",
+        "models/gemini-3.8-flash-image", "models/gemini-3.8-pro", "models/text-embedding-004",
+        "models/gemini-3.8-flash-001",
+    ]
+    assert pick_chat_model(ids) == "gemini-3.8-flash"
+
+
+def test_pick_chat_model_handles_no_match():
+    assert pick_chat_model(["models/gemini-3.8-pro", "models/embedding-001"]) is None
+    assert pick_chat_model([]) is None
+
+
+def test_auto_model_is_resolved_from_the_endpoint(monkeypatch):
+    monkeypatch.setattr(
+        "backend.llm.hosted.list_models",
+        lambda base, key, timeout=15.0: ["models/gemini-3.6-flash", "models/gemini-3.8-flash"],
+    )
+    provider = HostedChatProvider(LLMConfig(api_model="auto"), api_key="k")
+    model = provider._model({})
+    chat = getattr(model, "bound", model)
+    assert provider.model == "gemini-3.8-flash"
+    assert chat.model_name == "gemini-3.8-flash"
+
+
+def test_retired_model_is_re_resolved_and_retried(monkeypatch):
+    class NotFoundError(Exception):
+        status_code = 404
+
+    calls = {"invoke": 0}
+
+    class FlakyModel(FakeChatModel):
+        def invoke(self, messages):
+            calls["invoke"] += 1
+            if calls["invoke"] == 1:
+                raise NotFoundError("Error code: 404 - model not found")
+            return super().invoke(messages)
+
+    monkeypatch.setattr(
+        "backend.llm.hosted.list_models",
+        lambda base, key, timeout=15.0: ["models/gemini-3.8-flash"],
+    )
+    provider = HostedChatProvider(LLMConfig(api_model="gemini-2.5-flash"), api_key="k",
+                                  chat_model=FlakyModel(reply="ok"))
+    # After re-resolution a fresh ChatOpenAI would be built; return the fake instead.
+    monkeypatch.setattr(provider, "_model", lambda overrides, _m=FlakyModel(reply="ok"): (
+        provider._chat_model.bind() if provider._chat_model else _m))
+    result = provider.generate(MESSAGES)
+    assert result.error is None and result.text == "ok"
+    assert provider.model == "gemini-3.8-flash"

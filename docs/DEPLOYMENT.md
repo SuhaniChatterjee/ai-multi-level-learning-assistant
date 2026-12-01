@@ -73,7 +73,7 @@ In the app's **Settings → Secrets** on Streamlit Cloud:
 
 ```toml
 GEMINI_API_KEY = "..."          # free key from aistudio.google.com/apikey
-# RAG_LLM__API_MODEL = "gemini-2.5-flash"   # optional override
+# RAG_LLM__API_MODEL = "gemini-3.8-flash"   # optional: pin a model (default "auto" picks the newest Flash)
 ```
 
 Without the key the app still works, in extractive mode.

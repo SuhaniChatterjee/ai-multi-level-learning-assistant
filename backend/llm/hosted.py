@@ -62,18 +62,35 @@ def _version_key(model_id: str) -> tuple:
     return tuple(int(part) for part in numbers[0].split("."))
 
 
-def pick_chat_model(model_ids: Sequence[str], family: str = "flash") -> str | None:
-    """Choose the newest stable model of ``family`` from an endpoint's list."""
+def rank_chat_models(model_ids: Sequence[str], family: str = "flash") -> list[str]:
+    """Usable chat models of ``family``, in the order to try them.
+
+    Standard models first (newest version first), then the "lite" variants
+    (newest first). Lite models are lower quality but are the most widely
+    available on free tiers, so they make a good last resort when the newest
+    model is overloaded or not offered to the key.
+    """
     cleaned = [m.split("/", 1)[1] if m.startswith("models/") else m for m in model_ids]
-    candidates = [
-        m for m in cleaned
-        if family in m.lower() and not any(t in m.lower() for t in _EXCLUDED_MODEL_TERMS)
-    ]
-    if not candidates:
-        return None
-    # Newest version first; for equal versions prefer the shortest (canonical)
-    # id over dated snapshots such as "-001".
-    return sorted(candidates, key=lambda m: (_version_key(m), -len(m)), reverse=True)[0]
+    blocked = tuple(t for t in _EXCLUDED_MODEL_TERMS if t != "lite")
+
+    def usable(m: str) -> bool:
+        low = m.lower()
+        return family in low and not any(t in low for t in blocked)
+
+    def ordered(models: list[str]) -> list[str]:
+        # Newest version first; for equal versions prefer the shortest
+        # (canonical) id over dated snapshots such as "-001".
+        return sorted(set(models), key=lambda m: (_version_key(m), -len(m)), reverse=True)
+
+    standard = ordered([m for m in cleaned if usable(m) and "lite" not in m.lower()])
+    lite = ordered([m for m in cleaned if usable(m) and "lite" in m.lower()])
+    return standard + lite
+
+
+def pick_chat_model(model_ids: Sequence[str], family: str = "flash") -> str | None:
+    """The first model :func:`rank_chat_models` would try, or ``None``."""
+    ranked = rank_chat_models(model_ids, family)
+    return ranked[0] if ranked and "lite" not in ranked[0].lower() else None
 
 
 def list_models(base_url: str, api_key: str, timeout: float = 15.0) -> list[str]:
@@ -108,8 +125,10 @@ class HostedChatProvider:
         self.base_url = self.config.api_base_url.rstrip("/")
         self.model = self.config.api_model
         self._api_key = api_key
-        self._chat_model = chat_model   # injectable for tests
-        self._resolved = self.model != "auto"
+        self._injected = chat_model           # tests: always use this model
+        self._clients: dict[str, Any] = {}    # one LangChain client per model id
+        self._candidates: list[str] = [] if self.model == "auto" else [self.model]
+        self._listed = False                  # fetched the endpoint's model list yet?
 
     @property
     def api_key(self) -> str | None:
@@ -121,59 +140,101 @@ class HostedChatProvider:
         return bool(self.api_key)
 
     # ------------------------------------------------------------------ #
-    def _resolve_model(self, key: str, force: bool = False) -> None:
-        """Replace ``auto`` (or a model the endpoint reports missing) with the
-        newest Flash model this key can use."""
-        if self._resolved and not force:
+    def _require_key(self) -> str:
+        key = self.api_key
+        if not key:
+            raise LLMError(
+                "No hosted LLM API key configured. Set GEMINI_API_KEY (or LLM_API_KEY)."
+            )
+        return key
+
+    def _load_candidates(self) -> None:
+        """Merge the endpoint's ranked model list into the candidates (once)."""
+        if self._listed:
             return
+        key = self._require_key()
         try:
-            chosen = pick_chat_model(list_models(self.base_url, key))
+            ranked = rank_chat_models(list_models(self.base_url, key))
         except Exception as exc:  # noqa: BLE001
+            if self._candidates:
+                logger.warning("Could not list models (%s); keeping %s.",
+                               type(exc).__name__, self.model)
+                self._listed = True
+                return
             raise LLMError(f"Could not list models: {_redact(str(exc), key)}") from exc
-        if not chosen:
+        self._listed = True
+        self._candidates += [m for m in ranked if m not in self._candidates]
+        if not self._candidates:
             raise LLMError("The endpoint lists no usable chat model for this key.")
-        if chosen != self.model:
-            logger.info("Hosted LLM model resolved: %s -> %s", self.model, chosen)
-        self.model = chosen
-        self._resolved = True
-        self._chat_model = None
+        if self.model == "auto":
+            self.model = self._candidates[0]
+            logger.info("Hosted LLM model resolved: auto -> %s (fallbacks: %s)",
+                        self.model, ", ".join(self._candidates[1:4]) or "none")
+
+    def _build_chat_model(self, model_id: str):
+        """A LangChain ``ChatOpenAI`` client for ``model_id``."""
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(
+            model=model_id,
+            base_url=self.base_url,
+            api_key=self._require_key(),
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_new_tokens,
+            # Short per-attempt timeout and no SDK retries: a struggling model
+            # should hand over to the next candidate quickly, not stall the UI.
+            timeout=self.config.api_timeout_s,
+            max_retries=0,
+        )
 
     def _model(self, overrides: dict[str, Any]):
-        """The LangChain chat model, bound to this request's decoding params."""
-        if self._chat_model is None:
-            key = self.api_key
-            if not key:
-                raise LLMError(
-                    "No hosted LLM API key configured. Set GEMINI_API_KEY (or LLM_API_KEY)."
-                )
-            self._resolve_model(key)
-            from langchain_openai import ChatOpenAI
-
-            self._chat_model = ChatOpenAI(
-                model=self.model,
-                base_url=self.base_url,
-                api_key=key,
-                temperature=self.config.temperature,
-                max_tokens=self.config.max_new_tokens,
-                timeout=self.config.request_timeout_s,
-                max_retries=1,
-            )
-        return self._chat_model.bind(
+        """The current model's LangChain client, bound to this request's params."""
+        if self._injected is not None:
+            client = self._injected
+        else:
+            self._require_key()
+            if self.model == "auto":
+                self._load_candidates()
+            client = self._clients.get(self.model)
+            if client is None:
+                client = self._clients[self.model] = self._build_chat_model(self.model)
+        return client.bind(
             temperature=float(overrides.get("temperature", self.config.temperature)),
             max_tokens=int(overrides.get("max_new_tokens", self.config.max_new_tokens)),
         )
 
-    def _invoke(self, messages: Sequence[Message], overrides: dict[str, Any]):
-        """Invoke once; if the endpoint says the model does not exist (it was
-        retired or renamed), re-resolve against the live model list and retry."""
+    def _advance(self, exc: Exception) -> bool:
+        """Switch to the next candidate model after a retryable failure.
+
+        Returns False when there is nothing left to try. The working model is
+        kept for later requests, so only the first request pays for fallbacks.
+        """
+        if self._injected is not None or not self.api_key:
+            return False
+        self._load_candidates()
         try:
-            return self._model(overrides).invoke(to_langchain_messages(messages))
-        except Exception as exc:  # noqa: BLE001
-            if not _is_model_not_found(exc) or not self.api_key:
-                raise
-            logger.warning("Model '%s' not found; re-resolving.", self.model)
-            self._resolve_model(self.api_key, force=True)
-            return self._model(overrides).invoke(to_langchain_messages(messages))
+            index = self._candidates.index(self.model)
+        except ValueError:
+            index = -1
+        if index + 1 >= len(self._candidates):
+            return False
+        failed, self.model = self.model, self._candidates[index + 1]
+        logger.warning("Hosted model '%s' unavailable (%s); trying '%s'.",
+                       failed, _status_label(exc), self.model)
+        return True
+
+    def _invoke(self, messages: Sequence[Message], overrides: dict[str, Any]):
+        """Invoke the current model, falling back to the next candidate when
+        the provider says the model is missing, overloaded or out of quota."""
+        attempts = max(1, int(self.config.api_max_model_attempts))
+        for attempt in range(attempts):
+            try:
+                return self._model(overrides).invoke(to_langchain_messages(messages))
+            except Exception as exc:  # noqa: BLE001
+                last_attempt = attempt == attempts - 1
+                if last_attempt or not _is_retryable(exc) or not self._advance(exc):
+                    raise
+        raise LLMError("No hosted model attempt was made.")  # pragma: no cover
 
     def generate(self, messages: Sequence[Message], **overrides: Any) -> GenerationResult:
         start = time.perf_counter()
@@ -211,11 +272,36 @@ class HostedChatProvider:
             raise LLMError(_redact(str(exc), self.api_key)) from exc
 
 
-def _is_model_not_found(exc: Exception) -> bool:
-    """A 404 / NotFound from the provider, i.e. the model id is not served."""
-    name = type(exc).__name__
+_RETRYABLE_STATUS = {404, 408, 429, 500, 502, 503, 504}
+_RETRYABLE_TEXT = ("not found", "overloaded", "unavailable", "resource_exhausted",
+                   "quota", "rate limit", "timed out", "timeout")
+
+
+def _status(exc: Exception) -> int | None:
     status = getattr(exc, "status_code", None)
-    return "NotFound" in name or status == 404 or "404" in str(exc)[:200]
+    if isinstance(status, int):
+        return status
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _status_label(exc: Exception) -> str:
+    status = _status(exc)
+    return f"HTTP {status}" if status else type(exc).__name__
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Missing model (404), rate/quota limit (429), overload or outage (5xx),
+    or a timeout: worth trying another model. Auth errors (401/403) are not."""
+    status = _status(exc)
+    if status is not None:
+        return status in _RETRYABLE_STATUS
+    name = type(exc).__name__.lower()
+    text = str(exc)[:300].lower()
+    if "timeout" in name or "notfound" in name or "ratelimit" in name:
+        return True
+    return any(term in text for term in _RETRYABLE_TEXT)
 
 
 def _redact(text: str, secret: str | None) -> str:

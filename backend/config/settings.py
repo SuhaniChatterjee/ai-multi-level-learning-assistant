@@ -229,6 +229,11 @@ class LLMConfig:
     # newest standard Flash model, so a retired model name cannot break the
     # app. Set an explicit id (e.g. "gemini-3.8-flash") to pin one.
     api_model: str = "auto"
+    # Per-attempt timeout for the hosted API, and how many models to try when
+    # one is overloaded / out of quota / retired before falling back to an
+    # extractive answer.
+    api_timeout_s: float = 20.0
+    api_max_model_attempts: int = 3
     # HuggingFace Inference endpoint (opt-in; requires HUGGINGFACEHUB_API_TOKEN).
     hf_repo_id: str = "Qwen/Qwen2.5-72B-Instruct"
     temperature: float = 0.3

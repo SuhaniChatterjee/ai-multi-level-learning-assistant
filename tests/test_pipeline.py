@@ -316,3 +316,16 @@ class TestConfig:
         summary = load_config(env={}).summary()
         for key in ("embedding_model", "llm_provider", "chunk_size", "top_k"):
             assert key in summary
+
+
+
+def test_renumber_answer_keeps_paragraphs_and_lists():
+    """Line breaks carry the answer's structure (paragraphs, titles, bullets);
+    renumbering citations must not flatten them into one block."""
+    from backend.pipelines.citations import renumber_answer
+    from backend.utils.types import Chunk, ScoredChunk
+
+    chunks = [ScoredChunk(chunk=Chunk(chunk_id="c1", document_id="d", text="x"))]
+    answer = "**Mechanism**\nFirst point [1].\n\n- bullet [1]\n- bullet two [7]\n\n\n\nEnd [1]."
+    out = renumber_answer(answer, chunks)
+    assert out == "**Mechanism**\nFirst point [1].\n\n- bullet [1]\n- bullet two\n\nEnd [1]."

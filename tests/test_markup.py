@@ -62,3 +62,13 @@ def test_bold_heading_glued_on_both_sides_is_split():
 def test_inline_emphasis_is_left_alone():
     html = render_answer_html("This is **very** important for recall.")
     assert html == "<p>This is <strong>very</strong> important for recall.</p>"
+
+
+def test_title_opening_the_answer_is_a_heading():
+    html = render_answer_html("**Definition of Hybrid Retrieval** Hybrid retrieval combines both [1].")
+    assert html.startswith("<p class='answer-heading'><strong>Definition of Hybrid Retrieval</strong></p>")
+
+
+def test_hash_heading_glued_mid_paragraph_is_split():
+    html = render_answer_html("Agreement is rewarded [1]. ### Mechanism\nDense retrieval maps text [1].")
+    assert "<p class='answer-heading'><strong>Mechanism</strong></p>" in html

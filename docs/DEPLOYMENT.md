@@ -59,13 +59,24 @@ host (`CONCEPT_TUTOR_CLOUD=1`, or `SPACE_ID` on Spaces) it switches to a
 
 | Setting | Local default | Cloud profile | Why |
 |---|---|---|---|
-| LLM | `google/flan-t5-base` | **extractive (no model)** | Saves ~1 GB. Answers are composed from retrieved source sentences — grounded, cited, and hallucination-proof by construction |
+| LLM | `google/flan-t5-base` | **hosted Gemini** if `GEMINI_API_KEY` is in Secrets, else **extractive** | A local LLM needs ~1 GB. A hosted model lets the explanation levels genuinely rewrite answers; without a key, answers are composed from source sentences |
 | Embeddings | sentence-transformers | **ONNX Runtime**, same MiniLM | No PyTorch: 17 MB runtime vs a 427 MB wheel, identical retrieval |
-| Reranker | cross-encoder | MMR | Cross-encoder needs torch; MMR reuses the loaded embedder, so it is free |
-| Upload cap | 50 MB | 10 MB | One visitor cannot exhaust the container |
+| Reranker | cross-encoder (torch) | **same cross-encoder on ONNX Runtime** | ~23 MB model, no torch; MMR only if it cannot be downloaded |
+| Upload cap | 50 MB (CLI/API), 10 MB (web UI) | 10 MB | One visitor cannot exhaust the container |
 | Index | persisted | seeded from `data/seed/` on boot | Managed storage is ephemeral |
 
 Measured on this profile: **159 MB peak RSS, 1.0 s cold boot, 9-74 ms per query.**
+
+### Secrets for the hosted model
+
+In the app's **Settings → Secrets** on Streamlit Cloud:
+
+```toml
+GEMINI_API_KEY = "..."          # free key from aistudio.google.com/apikey
+# RAG_LLM__API_MODEL = "gemini-2.5-flash"   # optional override
+```
+
+Without the key the app still works, in extractive mode.
 
 This is a deliberate trade: the demo showcases the retrieval engineering —
 hybrid search, RRF, cross-encoder reranking, citations, groundedness — which is

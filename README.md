@@ -8,7 +8,7 @@ sdk_version: 1.31.0
 app_file: app.py
 pinned: false
 license: mit
-short_description: Local open-source RAG tutor with hybrid search and citations
+short_description: RAG tutor with hybrid search, reranking and citations
 ---
 
 # Concept Tutor — Production RAG for Multi-Level Concept Explanation
@@ -17,8 +17,22 @@ Upload documents, ask questions, and get an explanation at the level you choose 
 **Explain Like I'm Five**, **School**, **College**, **Interview**, **Research**,
 **Teacher**, or **Coding Mentor** — grounded in your sources, with citations.
 
-Every component is free and open source. **No OpenAI, no Anthropic, no Pinecone,
-no paid cloud.** The entire pipeline runs locally on CPU.
+**Live demo:** [concept-tutor.streamlit.app](https://concept-tutor.streamlit.app)
+
+Every component is free. The entire pipeline runs locally on CPU with
+open-source models; the hosted demo adds a free-tier hosted LLM (Gemini) for
+generation, because a 1 GB container cannot hold one.
+
+| Measured | Value |
+|---|---|
+| Retrieval latency (hybrid BM25 + dense + RRF), 1k–5k chunks | **p50 2–3 ms, p95 < 4 ms** |
+| End-to-end incl. cross-encoder rerank, 1k–5k chunks | **p50 ~115–125 ms** |
+| Seed-corpus retrieval eval | Recall@5 0.97 · MRR 1.0 · NDCG@5 1.0 |
+| Tests | 175, run in CI on every push and pull request |
+
+(`python scripts/benchmark.py`, `python scripts/evaluate.py`. The seed corpus is
+small, so the eval numbers show the pipeline works rather than how it ranks at
+scale; the benchmark measures latency at scale.)
 
 ---
 
@@ -67,7 +81,7 @@ flowchart TD
         V --> W[Injection sanitisation]
         W --> X[Contextual compression]
         X --> Y[Prompt builder<br/>7 explanation modes]
-        Y --> Z[LLM<br/>Ollama · transformers · HF]
+        Y --> Z[LLM<br/>Ollama · Gemini/OpenAI-compatible · transformers]
         Z --> AA{Grounded?}
         AA -- yes --> AB[Answer + citations]
         AA -- no --> AC[Extractive fallback] --> AB
@@ -88,8 +102,8 @@ backend/
   embeddings/   batching, on-disk cache, asymmetric query/doc prefixes
   vectorstore/  NumPy (default, no deps) · FAISS · Chroma, one interface
   retriever/    Okapi BM25 (from scratch), dense, hybrid + RRF
-  reranker/     cross-encoder, MMR fallback
-  llm/          Ollama · local transformers · HF endpoint, auto-detected
+  reranker/     cross-encoder (PyTorch or ONNX Runtime), MMR fallback
+  llm/          Ollama · hosted OpenAI-compatible API · local transformers · HF endpoint, auto-detected
   prompts/      7 modes, citation enforcement, injection-hardened templates
   memory/       window + summary-buffer conversation memory
   pipelines/    orchestration, query transforms, compression, citations, extractive
@@ -148,8 +162,17 @@ For genuinely good answers, run [Ollama](https://ollama.com) locally:
 ollama pull llama3.1:8b
 ```
 
-That is all. The provider layer auto-detects a running Ollama daemon and uses
-it in preference to the local transformers model. To pin it explicitly:
+Or use a hosted model with a free API key (Google AI Studio for Gemini, or any
+OpenAI-compatible endpoint):
+
+```bash
+export GEMINI_API_KEY=...                       # or LLM_API_KEY
+export RAG_LLM__API_MODEL=gemini-2.5-flash      # optional
+export RAG_LLM__API_BASE_URL=https://...        # optional, for non-Gemini APIs
+```
+
+The provider layer auto-detects a running Ollama daemon first, then a hosted
+API key, then the local transformers model. To pin Ollama explicitly:
 
 ```bash
 export RAG_LLM__PROVIDER=ollama
@@ -223,13 +246,18 @@ there is no LLM-judge API bill.
 
 ## Deployment
 
-Deploy free to **Streamlit Community Cloud** — set `CONCEPT_TUTOR_CLOUD = "1"`
-in the app's Secrets and it switches to a cloud profile that fits a 1 GB
-container: **573 MB peak RSS, ~5 s cold boot, ~0.5 s per query**.
+Deploy free to **Streamlit Community Cloud**. On a managed host the app
+switches to a cloud profile that fits a 1 GB container with no PyTorch:
 
-On that profile the local LLM is dropped and answers are composed extractively
-from retrieved source sentences — grounded, cited, and hallucination-proof by
-construction. Running locally with Ollama gives paraphrased answers instead.
+- **LLM:** a hosted model when `GEMINI_API_KEY` is set in the app's Secrets, so
+  each explanation level genuinely rewrites the answer. Without a key, answers
+  are composed extractively from source sentences (grounded and cited).
+- **Reranking:** the `ms-marco-MiniLM-L-6-v2` cross-encoder on ONNX Runtime.
+- **Embeddings:** MiniLM on ONNX Runtime.
+
+Every generated answer still passes the groundedness gate; if the hosted model
+fails or drifts from the sources, the pipeline falls back to an extractive,
+cited answer.
 
 (HuggingFace Spaces now requires a paid plan for anything but Static Spaces, so
 it is no longer a free option — the Spaces config is still in the repo if you
@@ -242,8 +270,20 @@ Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 ## Testing
 
 ```bash
+pip install -r requirements.txt pytest httpx PyYAML python-dotenv
 pytest -q
 ```
+
+175 tests cover ingestion (formats, chunking, security limits), retrieval (BM25,
+fusion, vector store), reranking, the hosted LLM client, the RAG pipeline and
+security (prompt-injection filtering, SSRF, upload validation). CI runs them on
+Python 3.11 and 3.12, then indexes the seed corpus and runs the retrieval eval.
+
+## History
+
+Version 1 (Feb–Apr 2026) was a small group project: a FAISS + LangChain
+pipeline with three explanation levels. Version 2 is a ground-up rebuild into
+the modular system described here.
 
 ---
 

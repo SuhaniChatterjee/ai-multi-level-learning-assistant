@@ -4,18 +4,32 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
-    - uses: actions/checkout@v3
-    - name: Set up Python 3.10
-      uses: actions/setup-python@v3
-      with:
-        python-version: "3.10"
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install the deployed dependency set (torch-free) plus test tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest httpx PyYAML python-dotenv
+      - name: Run the test suite
+        run: python -m pytest -q
+      - name: Retrieval evaluation on the seed corpus
+        run: |
+          python scripts/ingest.py data/seed
+          python scripts/evaluate.py

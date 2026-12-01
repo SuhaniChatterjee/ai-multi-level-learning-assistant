@@ -159,7 +159,10 @@ class Chunker:
 
         strategy = self.config.strategy
         if strategy == "auto":
-            strategy = "semantic" if self.embedder is not None else "sentence"
+            # Topic-shift (semantic) boundaries when an embedder is available,
+            # otherwise LangChain's recursive splitter, which prefers paragraph,
+            # then line, then sentence boundaries.
+            strategy = "semantic" if self.embedder is not None else "recursive"
 
         if strategy == "semantic" and self.embedder is not None:
             pieces = self._semantic_split(text)
@@ -181,9 +184,11 @@ class Chunker:
 
         for sentence in sentences:
             s_len = len(sentence) + 1
-            # A single oversized sentence gets hard-wrapped on word boundaries.
+            # A single oversized sentence (tables flattened to text, run-on
+            # PDF extraction) is split by LangChain's recursive splitter at the
+            # best available boundary; plain word-wrap only if it is missing.
             if s_len > size * 1.5 and not current:
-                chunks.extend(self._wrap_words(sentence, size))
+                chunks.extend(self._recursive_split(sentence) or self._wrap_words(sentence, size))
                 continue
             if length + s_len > size and current:
                 chunks.append(" ".join(current).strip())

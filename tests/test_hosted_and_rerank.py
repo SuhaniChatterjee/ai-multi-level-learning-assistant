@@ -1,11 +1,9 @@
 """Hosted LLM provider, ONNX cross-encoder reranking, and mode-aware grounding.
 
-All model- and network-free: HTTP and ONNX sessions are faked.
+All model- and network-free: the LangChain chat model and ONNX sessions are faked.
 """
 
 from __future__ import annotations
-
-import json
 
 import numpy as np
 import pytest
@@ -22,24 +20,36 @@ from backend.utils.types import Chunk, ScoredChunk
 MESSAGES = [Message("system", "Be brief."), Message("user", "What is RAG?")]
 
 
-class FakeResponse:
-    def __init__(self, status: int, body=None, lines=None):
-        self.status_code = status
-        self._body = body
-        self._lines = lines or []
-        self.text = json.dumps(body) if body is not None else ""
+class FakeChatModel:
+    """Stands in for LangChain's ChatOpenAI: records calls, returns canned output."""
 
-    def json(self):
-        return self._body
+    def __init__(self, reply="", chunks=(), error=None):
+        self.reply, self.chunks, self.error = reply, list(chunks), error
+        self.bound = {}
+        self.received = None
 
-    def iter_lines(self, decode_unicode=False):
-        yield from self._lines
-
-    def __enter__(self):
+    def bind(self, **kwargs):
+        self.bound = kwargs
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def invoke(self, messages):
+        self.received = messages
+        if self.error:
+            raise self.error
+        from langchain_core.messages import AIMessage
+
+        return AIMessage(
+            content=self.reply,
+            usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16},
+            response_metadata={"finish_reason": "stop"},
+        )
+
+    def stream(self, messages):
+        self.received = messages
+        from langchain_core.messages import AIMessageChunk
+
+        for token in self.chunks:
+            yield AIMessageChunk(content=token)
 
 
 @pytest.fixture
@@ -63,52 +73,49 @@ def test_unavailable_without_key(no_keys):
     assert HostedChatProvider(LLMConfig()).is_available() is False
 
 
-def test_generate_parses_completion(monkeypatch):
-    captured = {}
+def test_generate_uses_langchain_chat_model():
+    from langchain_core.messages import HumanMessage, SystemMessage
 
-    def fake_post(url, headers, json, timeout, **kw):
-        captured.update(url=url, headers=headers, payload=json)
-        return FakeResponse(200, {
-            "choices": [{"message": {"content": " RAG grounds answers. "}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 4},
-        })
-
-    monkeypatch.setattr("requests.post", fake_post)
-    provider = HostedChatProvider(LLMConfig(api_model="m-1"), api_key="secret")
+    fake = FakeChatModel(reply=" RAG grounds answers. ")
+    provider = HostedChatProvider(LLMConfig(api_model="m-1"), api_key="secret", chat_model=fake)
     result = provider.generate(MESSAGES, temperature=0.5, max_new_tokens=64)
 
     assert result.text == "RAG grounds answers."
     assert result.error is None and result.completion_tokens == 4
-    assert captured["url"].endswith("/chat/completions")
-    assert captured["headers"]["Authorization"] == "Bearer secret"
-    assert captured["payload"]["model"] == "m-1"
-    assert captured["payload"]["max_tokens"] == 64
-    assert captured["payload"]["messages"][1] == {"role": "user", "content": "What is RAG?"}
+    assert fake.bound == {"temperature": 0.5, "max_tokens": 64}
+    assert isinstance(fake.received[0], SystemMessage)
+    assert isinstance(fake.received[1], HumanMessage)
+    assert fake.received[1].content == "What is RAG?"
 
 
-def test_http_error_returns_error_result_without_leaking_key(monkeypatch):
-    monkeypatch.setattr(
-        "requests.post",
-        lambda *a, **k: FakeResponse(429, {"error": {"message": "quota exceeded"}}),
+def test_builds_chat_openai_against_configured_endpoint():
+    provider = HostedChatProvider(
+        LLMConfig(api_model="m-1", api_base_url="https://example.test/v1/"), api_key="secret"
     )
-    result = HostedChatProvider(LLMConfig(), api_key="sk-very-secret").generate(MESSAGES)
+    model = provider._model({})
+    chat = getattr(model, "bound", model)
+    assert type(chat).__name__ == "ChatOpenAI"
+    assert chat.model_name == "m-1"
+    assert str(chat.openai_api_base).rstrip("/") == "https://example.test/v1"
+
+
+def test_error_returns_error_result_without_leaking_key():
+    fake = FakeChatModel(error=RuntimeError("429 quota exceeded for key sk-very-secret"))
+    result = HostedChatProvider(LLMConfig(), api_key="sk-very-secret", chat_model=fake).generate(MESSAGES)
     assert result.text == ""
-    assert "429" in result.error and "quota exceeded" in result.error
+    assert "quota exceeded" in result.error
     assert "sk-very-secret" not in result.error
 
 
-def test_stream_parses_server_sent_events(monkeypatch):
-    lines = [
-        "data: " + json.dumps({"choices": [{"delta": {"content": "Hel"}}]}),
-        "",
-        ": keep-alive",
-        "data: " + json.dumps({"choices": [{"delta": {"content": "lo"}}]}),
-        "data: [DONE]",
-        "data: " + json.dumps({"choices": [{"delta": {"content": "ignored"}}]}),
-    ]
-    monkeypatch.setattr("requests.post", lambda *a, **k: FakeResponse(200, lines=lines))
-    tokens = list(HostedChatProvider(LLMConfig(), api_key="k").stream(MESSAGES))
+def test_stream_yields_tokens():
+    fake = FakeChatModel(chunks=["Hel", "", "lo"])
+    tokens = list(HostedChatProvider(LLMConfig(), api_key="k", chat_model=fake).stream(MESSAGES))
     assert tokens == ["Hel", "lo"]
+
+
+def test_missing_key_is_reported_not_raised(no_keys):
+    result = HostedChatProvider(LLMConfig()).generate(MESSAGES)
+    assert result.text == "" and "API key" in result.error
 
 
 def test_auto_selects_hosted_when_key_set(monkeypatch, no_keys):

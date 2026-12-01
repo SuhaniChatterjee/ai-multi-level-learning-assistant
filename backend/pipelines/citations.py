@@ -125,4 +125,9 @@ def renumber_answer(answer: str, chunks: Sequence[ScoredChunk]) -> str:
         valid = [n for n in numbers if n.isdigit() and 1 <= int(n) <= limit]
         return f"[{', '.join(valid)}]" if valid else ""
 
-    return re.sub(r"\s{2,}", " ", _MARKER.sub(replace, answer)).strip()
+    # Tidy spaces left where an invalid marker was removed, but keep line
+    # breaks: collapsing all whitespace used to merge the model's paragraphs,
+    # headings and list items into one run-on block.
+    text = re.sub(r"[ \t]{2,}", " ", _MARKER.sub(replace, answer))
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()

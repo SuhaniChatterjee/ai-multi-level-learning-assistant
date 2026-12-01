@@ -69,6 +69,10 @@ def render_answer_html(answer: str) -> str:
     # A short bold phrase between the end of one sentence and the capitalised
     # start of the next is a section heading, not inline emphasis.
     normalised = re.sub(r"(?<=[.:\]])[ \t]+(\*\*[^*\n]{2,80}\*\*):?[ \t]+(?=[A-Z])", "\n\\1\n", normalised)
+    # ...including a title that opens the answer ("**Definition** Hybrid ...").
+    normalised = re.sub(r"^(\*\*[^*\n]{2,80}\*\*):?[ \t]+(?=[A-Z])", "\\1\n", normalised)
+    # "#" headings glued mid-paragraph ("... [1]. ### Mechanism ...").
+    normalised = re.sub(r"(?<=[.:\]])[ \t]+(?=#{1,6}[ \t])", "\n", normalised)
 
     for raw in normalised.splitlines():
         line = escape_html(raw.rstrip())

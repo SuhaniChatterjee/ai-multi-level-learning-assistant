@@ -49,6 +49,8 @@ def hosted_api_key() -> str | None:
 _EXCLUDED_MODEL_TERMS = (
     "lite", "image", "tts", "audio", "live", "embedding", "embed", "vision",
     "preview", "exp", "thinking", "learnlm", "aqa", "veo", "imagen",
+    "omni", "transcribe", "robotics", "computer", "antigravity", "research",
+    "banana", "customtools", "lyria",
 )
 
 
@@ -167,11 +169,44 @@ class HostedChatProvider:
         if not self._candidates:
             raise LLMError("The endpoint lists no usable chat model for this key.")
         if self.model == "auto":
-            self.model = self._candidates[0]
-            logger.info("Hosted LLM model resolved: auto -> %s (fallbacks: %s)",
-                        self.model, ", ".join(self._candidates[1:4]) or "none")
+            self.model = self._first_responsive() or self._candidates[0]
+            logger.info("Hosted LLM model resolved: auto -> %s", self.model)
 
-    def _build_chat_model(self, model_id: str):
+    def _first_responsive(self) -> str | None:
+        """The first candidate that answers a tiny test prompt quickly.
+
+        Listed is not the same as servable: on free tiers the newest models are
+        often "experiencing high demand" (503) or hang, while the Lite models
+        answer at once. Probing once per process, best model first, picks the
+        best model that is actually serving right now.
+        """
+        from langchain_core.messages import HumanMessage
+
+        budget = max(1, int(self.config.api_max_probes))
+        for model_id in self._candidates[:budget]:
+            try:
+                probe = self._build_chat_model(model_id, timeout=self.config.api_probe_timeout_s,
+                                               max_tokens=8)
+                probe.invoke([HumanMessage(content="Reply with: ok")])
+                return model_id
+            except Exception as exc:  # noqa: BLE001
+                logger.info("Probe: %s unavailable (%s)", model_id, _status_label(exc))
+        return None
+
+    def warm_up(self) -> str | None:
+        """Pick the serving model now (at app startup) rather than on the first
+        question, so no user waits for the probes. Never raises."""
+        if self._injected is not None or not self.api_key:
+            return None
+        try:
+            self._load_candidates()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Hosted LLM warm-up failed: %s", type(exc).__name__)
+            return None
+        return self.model
+
+    def _build_chat_model(self, model_id: str, timeout: float | None = None,
+                          max_tokens: int | None = None):
         """A LangChain ``ChatOpenAI`` client for ``model_id``."""
         from langchain_openai import ChatOpenAI
 
@@ -180,10 +215,10 @@ class HostedChatProvider:
             base_url=self.base_url,
             api_key=self._require_key(),
             temperature=self.config.temperature,
-            max_tokens=self.config.max_new_tokens,
+            max_tokens=max_tokens or self.config.max_new_tokens,
             # Short per-attempt timeout and no SDK retries: a struggling model
             # should hand over to the next candidate quickly, not stall the UI.
-            timeout=self.config.api_timeout_s,
+            timeout=timeout or self.config.api_timeout_s,
             max_retries=0,
         )
 
